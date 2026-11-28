@@ -18,7 +18,7 @@ import { checkEgress, egressAllowed, portHolder } from "../plugins/sapu/scripts/
 // @ts-expect-error — plain ESM script without types
 import { renewRun, status, statusJson, up } from "../plugins/sapu/scripts/argus-live-instance.mjs";
 // @ts-expect-error — plain ESM script without types
-import { allocatePorts, bringUpRest, bringUpStore, checkStore, instanceEnv, makeHome, makeWorktree, portFree, runSetup, shellArgv, startEntry, waitHealth } from "../plugins/sapu/scripts/argus-live-start.mjs";
+import { allocatePorts, bringUpRest, bringUpStore, checkStore, instanceEnv, keepFailed, makeHome, makeWorktree, portFree, runSetup, shellArgv, startEntry, waitHealth } from "../plugins/sapu/scripts/argus-live-start.mjs";
 // @ts-expect-error — plain ESM script without types
 import { appendEnd, readLock, renew, staleRecords, takeLock } from "../plugins/sapu/scripts/argus-live-lock.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -892,6 +892,27 @@ describe("argus-live instance — worktree, environment, setup", () => {
     // Without keep, nothing is kept and the message is as before.
     await expect(setup(wt, [node("console.error('boom'); process.exit(3)")])).rejects.toThrow(/exited 3: boom$/);
   }, 30_000);
+
+  it("keepFailed keeps the last five files a failure names, never one a symlink or .. leads out of HOME, a clash renamed", () => {
+    const home = tempDir();
+    const outside = tempDir();
+    writeFileSync(join(outside, "id_rsa"), "TOP-SECRET-OUTSIDE");
+    symlinkSync(outside, join(home, "link"));
+    mkdirSync(join(home, "mods", "a"), { recursive: true });
+    mkdirSync(join(home, "mods", "b"), { recursive: true });
+    for (const f of ["a/index.js", "a/install.js", "b/index.js", "b/install.js"]) writeFileSync(join(home, "mods", f), f);
+    writeFileSync(join(home, "debug-0.log"), "the real cause");
+    const frames = ["a/index.js", "a/install.js", "b/index.js", "b/install.js"].map((f) => `    at x (${join(home, "mods", f)}:1:1)`);
+    const text = [`npm error path ${join(home, "mods", "a")}`, ...frames, `cat ${join(home, "link", "id_rsa")} ${join(home, "mods", "..", "..", basename(outside), "id_rsa")}`, `npm error A complete log of this run can be found in: ${join(home, "debug-0.log")}`].join("\n");
+    const keep = join(tempDir(), "setup");
+    expect(keepFailed(text, [home], keep, {})).toBe(`; output in ${join(keep, "setup.log")}, with 5 file(s) it names`);
+    expect(readdirSync(keep).sort()).toEqual(["3-index.js", "4-install.js", "debug-0.log", "index.js", "install.js", "setup.log"]);
+    expect(readFileSync(join(keep, "debug-0.log"), "utf8")).toBe("the real cause");
+    expect(readdirSync(keep).map((f) => readFileSync(join(keep, f), "utf8")).join("")).not.toContain("TOP-SECRET-OUTSIDE");
+    // A keep that cannot be written never hides the step's own error.
+    expect(keepFailed(text, [home], join(home, "debug-0.log", "under-a-file"), {})).toBe("");
+    expect(keepFailed(text, [home], null, {})).toBe("");
+  });
 
   it("a failing setup step is reported with its own error, every secret value masked", async () => {
     const wt = makeWorktree(committed(), runId());

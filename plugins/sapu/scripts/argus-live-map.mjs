@@ -152,7 +152,7 @@ export function mergeMap(prev, value, { head, seeds = [] }) {
   });
   for (const j of back.values()) journeys.push(seeded({ ...j, lastCycle: null }));
   // A merge never narrows the roots: a seed map's roots cover its scope only, and the kept journeys are checked against them.
-  const all = [...new Set([...(Array.isArray(before.roots) ? before.roots : []), ...(value.roots ?? [])])];
+  const all = [...new Set([...(Array.isArray(before.roots) ? before.roots : []), ...(value.roots ?? [])].map((r) => String(r).replace(/\/+$/, "")).filter(Boolean))];
   const roots = all.filter((r) => !all.some((o) => o !== r && under(r, o)));
   return { ...before, head, roots, dropped: before.dropped ?? [], journeys };
 }

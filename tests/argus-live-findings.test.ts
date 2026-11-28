@@ -2762,8 +2762,11 @@ describe("argus-live map mode", () => {
   it("map-check --merge never narrows the roots: a seed map's scoped roots keep the journeys outside its scope checkable", () => {
     const prev = { head: "old", roots: ["apps/web/src/routes", "apps/api/src/modules/hr"], dropped: [], journeys: [] };
     const back = { roots: ["apps/web/src/routes/$locale/_admin/hr", "apps/web/src/features/notifications", "apps/api/src/modules/hr", "apps/api/src/lib/"], journeys: [] };
-    expect(mergeMap(prev, back, { head: "new" }).roots).toEqual(["apps/web/src/routes", "apps/api/src/modules/hr", "apps/web/src/features/notifications", "apps/api/src/lib/"]);
-    expect(mergeMap({ journeys: [] }, back, { head: "new" }).roots).toEqual(["apps/web/src/routes/$locale/_admin/hr", "apps/web/src/features/notifications", "apps/api/src/modules/hr", "apps/api/src/lib/"]);
+    expect(mergeMap(prev, back, { head: "new" }).roots).toEqual(["apps/web/src/routes", "apps/api/src/modules/hr", "apps/web/src/features/notifications", "apps/api/src/lib"]);
+    expect(mergeMap({ journeys: [] }, back, { head: "new" }).roots).toEqual(["apps/web/src/routes/$locale/_admin/hr", "apps/web/src/features/notifications", "apps/api/src/modules/hr", "apps/api/src/lib"]);
+    // A trailing slash is the same root, never one under the other: neither is lost.
+    expect(mergeMap({ roots: ["apps/web/src", "apps/api"], journeys: [] }, { roots: ["apps/web/src/"], journeys: [] }, { head: "new" }).roots).toEqual(["apps/web/src", "apps/api"]);
+    expect(mergeMap(null, { roots: ["a", "a/", "a//"], journeys: [] }, { head: "new" }).roots).toEqual(["a"]);
   });
 
   it("map-check --merge stamps the worktree's commit, not MAIN's HEAD", async () => {

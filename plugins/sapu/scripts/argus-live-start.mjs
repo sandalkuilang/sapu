@@ -197,28 +197,46 @@ export function refuseLinksIntoMain(worktree, main) {
 
 /**
  * A failed setup step's evidence kept in `keep` (a directory `down` keeps; null keeps nothing → ""): its output
- * `text` as `setup.log`, and the regular files of at most 1 MB it names by absolute path under one of `under` (at
- * most 5: a tool's own debug log under the run's HOME), each by its basename, 0600, every secret value masked
- * → `; output in <keep>/setup.log[, with <n> file(s) it names]`. A file that cannot be read is skipped.
+ * `text` as `setup.log`, and the last 5 regular files of at most 1 MB it names by absolute path whose real path
+ * lies under the real path of one of `under` (a tool's own debug log under the run's HOME; a symlink or `..` out of
+ * them is not followed), each by its basename (prefixed with its place on a clash), 0600, every secret value masked
+ * → `; output in <keep>/setup.log[, with <n> file(s) it names]`. A file that cannot be read is skipped, and a keep
+ * that fails returns "": it never hides the step's own error.
  */
 export function keepFailed(text, under, keep, secrets = {}) {
   if (!keep) return "";
-  fs.mkdirSync(keep, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(keep, "setup.log"), redact(text || "", secrets), { mode: 0o600 });
-  const roots = under.filter((u) => typeof u === "string" && path.isAbsolute(u)).map((u) => path.resolve(u));
-  const named = [...new Set((text || "").match(/\/[^\s'"`|,;:()<>]+/g) ?? [])].filter((p) => roots.some((r) => within(r, path.resolve(p))));
-  let n = 0;
-  for (const p of named.slice(0, 5)) {
+  const real = (p) => {
     try {
-      const st = fs.lstatSync(p);
-      if (!st.isFile() || st.size > 1 << 20 || path.basename(p) === "setup.log") continue;
-      fs.writeFileSync(path.join(keep, path.basename(p)), redact(fs.readFileSync(p, "utf8"), secrets), { mode: 0o600 });
-      n++;
+      return fs.realpathSync(p);
     } catch {
-      // unreadable: setup.log still holds the output
+      return null;
     }
+  };
+  try {
+    fs.mkdirSync(keep, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(keep, "setup.log"), redact(text || "", secrets), { mode: 0o600 });
+    const roots = under.filter((u) => typeof u === "string" && path.isAbsolute(u)).map(real).filter(Boolean);
+    const files = [...new Set((text || "").match(/\/[^\s'"`|,;:()<>]+/g) ?? [])]
+      .map(real)
+      .filter((p) => p && roots.some((r) => within(r, p)))
+      .filter((p, i, all) => all.indexOf(p) === i && fs.statSync(p).isFile() && fs.statSync(p).size <= 1 << 20)
+      .slice(-5);
+    const taken = new Set(["setup.log"]);
+    let n = 0;
+    for (const [i, p] of files.entries()) {
+      const name = taken.has(path.basename(p)) ? `${i + 1}-${path.basename(p)}` : path.basename(p);
+      try {
+        fs.writeFileSync(path.join(keep, name), redact(fs.readFileSync(p, "utf8"), secrets), { mode: 0o600 });
+        taken.add(name);
+        n++;
+      } catch {
+        // unreadable: setup.log still holds the output
+      }
+    }
+    return `; output in ${path.join(keep, "setup.log")}${n ? `, with ${n} file(s) it names` : ""}`;
+  } catch {
+    return "";
   }
-  return `; output in ${path.join(keep, "setup.log")}${n ? `, with ${n} file(s) it names` : ""}`;
 }
 
 /**

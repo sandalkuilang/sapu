@@ -475,11 +475,11 @@ export const TASTE_PEEK = `(typeof document.__argusTastePeek === "function" ? do
 export const MEDIA_READ = `(() => ({ colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light", reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference" }))()`;
 /**
  * A page expression → `{colorScheme: light|dark}`, the theme the page renders, for a screen key: the root's computed
- * `color-scheme` with `<meta name="color-scheme">` (as the census reads it), dark or light when it names one only, the
- * media's when it names both or neither. A page that picks its theme itself (a stored preference, a dark `:root`) is
+ * `color-scheme` (`<meta name="color-scheme">` only when that is `normal`, as CSS applies it), dark or light when it
+ * names one only, the media's when it names both or neither. A page that picks its theme itself (a stored preference, a dark `:root`) is
  * keyed as it shows, never as the emulated media. Emulation and its restore stay on MEDIA_READ.
  */
-export const THEME_READ = `(() => { const m = matchMedia("(prefers-color-scheme: dark)").matches; const s = (getComputedStyle(document.documentElement).colorScheme + " " + ((document.querySelector('meta[name="color-scheme"]') || {}).content || "")).toLowerCase(); const dark = /dark/.test(s), light = /light/.test(s); return { colorScheme: dark && (!light || m) ? "dark" : light || !m ? "light" : "dark" }; })()`;
+export const THEME_READ = `(() => { const m = matchMedia("(prefers-color-scheme: dark)").matches; const root = String(getComputedStyle(document.documentElement).colorScheme || "").toLowerCase(); const meta = String((document.querySelector('meta[name="color-scheme"]') || {}).content || "").toLowerCase(); const s = /dark|light/.test(root) ? root : meta; const dark = /dark/.test(s), light = /light/.test(s); return { colorScheme: dark && (!light || m) ? "dark" : light || !m ? "light" : "dark" }; })()`;
 /**
  * `m` as `page.emulateMedia`'s explicit argument. `null` hands the choice to the OS (dark on a dark-mode machine,
  * Task 0.1), so a dark or reduced-motion pass restores the values MEDIA_READ gave at its start, never null.

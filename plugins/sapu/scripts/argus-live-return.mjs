@@ -304,10 +304,11 @@ const withoutContext = (p) => (isObj(p[0]) && Object.hasOwn(p[0], "context") ? p
 
 /**
  * The path slot `slot` walked in the generations before `below` (every one when omitted; at most 9 exist) in returns
- * directory `dir` → `{journey, path}`: each `<slot>.<generation>.json` holding a path, in generation order, joined
+ * directory `dir` → `{journey, path, last}`: each `<slot>.<generation>.json` holding a path, in generation order, joined
  * (a handoff's partial path and the next generations' steps, the browser sessions staying open between them; only the
  * first generation's `context` stays). A generation after a `done` or `aborted` one is a new walk: its path replaces
- * the join. `{journey: null, path: []}` when no generation holds one. The one place the
+ * the join (a pathless one empties it). `last` is the last generation read's status: a generation continues the join
+ * only when it is "handoff". `{journey: null, path: []}` when no generation holds one. The one place the
  * data lives is the return files: no state of its own.
  */
 export function walkedPath(dir, slot, below = Infinity) {
@@ -321,15 +322,20 @@ export function walkedPath(dir, slot, below = Infinity) {
     } catch {
       break;
     }
-    // A generation without a path ends the walk known so far: a later one would go on from a page the join never reached.
-    if (!isObj(r) || !Array.isArray(r.path) || !r.path.length) break;
+    const walked = isObj(r) && Array.isArray(r.path) && r.path.length > 0;
     // Only a handoff's successor goes on from where it stopped; after a done or aborted generation the next one walked anew.
-    if (joined.length && last !== "handoff") [journey, joined] = [null, []];
+    if (last !== "handoff") [journey, joined] = [null, []];
+    last = isObj(r) ? r.status : null;
+    // A pathless generation ends the walk known so far when it continued one or handed off: a later one would go on
+    // from a page the join never reached. A pathless done or aborted new walk only leaves the join empty.
+    if (!walked) {
+      if (joined.length || last === "handoff") break;
+      continue;
+    }
     if (!joined.length && typeof r.journey === "string") journey = r.journey;
     joined.push(...(joined.length ? withoutContext(r.path) : r.path));
-    last = r.status;
   }
-  return { journey, path: joined };
+  return { journey, path: joined, last };
 }
 
 /** A map return (decision 20): the journey map's `journeys`, never an explorer return's `status`. */
@@ -422,7 +428,9 @@ export function submit(main, { runId, slot, rec }, json, { checks = null, check 
     outFiles = [];
   }
   const map = rec.mode === "map";
-  const before = map ? [] : walkedPath(returnsDir(main, runId), slot, rec.generation).path;
+  // A generation continues the walk only after a handoff; after done or aborted it walks anew (spec §7).
+  const prior = map ? null : walkedPath(returnsDir(main, runId), slot, rec.generation);
+  const before = prior && prior.last === "handoff" ? prior.path : [];
   const { value, errors } = map ? validateMap(obj) : validateReturn(obj, { journey: rec.journey, accounts: rec.accounts, outFiles, checks, before });
   if (errors.length) throw new Error(`refused: return: ${errors.slice(0, 5).join("; ")}`);
   if (check) return "check: ok";

@@ -491,6 +491,10 @@ describe("the page-side taste buffer, its drain and the media restore (Task 0.1'
     expect(theme("normal", false)).toBe("light");
     expect(theme("normal", true)).toBe("dark");
     expect(theme("normal", false, "dark")).toBe("dark");
+    // The root's own scheme wins over the meta's boilerplate; the meta speaks only for a root left normal.
+    expect(theme("dark", false, "light dark")).toBe("dark");
+    expect(theme("light", true, "dark")).toBe("light");
+    expect(theme("normal", true, "light dark")).toBe("dark");
   });
 
   it("reads the page's media as explicit values, and restores only explicit values, never null", () => {
