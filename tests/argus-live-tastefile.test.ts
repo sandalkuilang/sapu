@@ -16,6 +16,7 @@ import { down, writeRunFiles } from "../plugins/sapu/scripts/argus-live-run.mjs"
 import { filedFile } from "../plugins/sapu/scripts/argus-live-scrub.mjs";
 // @ts-expect-error — plain ESM script without types
 import { readTasteState, shotName, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
+import { themeTwin } from "../plugins/sapu/scripts/argus-live-map.mjs";
 // @ts-expect-error — plain ESM script without types
 import { NO_MAJORITY } from "../plugins/sapu/scripts/argus-live-ease.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -429,6 +430,33 @@ describe("argus-live taste file — what files, and how (decision 19)", () => {
     expect(rowsOf(t)[tk("copy.broken", ORDER)]).toMatchObject({ state: "closed", issue: "https://github.com/o/r/issues/5" });
     expect(gh.created().map((c) => c.title.split(" ")[0])).toEqual([tk("states.recovery", ORDER)]);
     expect(gh.created()[0].body).toContain("Earlier: `https://github.com/o/r/issues/6` was closed as completed; measured again since.");
+  });
+
+  it("a row keyed by the theme the page renders matches its other-theme twin's issue and ruling: no second issue", async () => {
+    const t = cycle();
+    const dark = ORDER.replace(/\|light$/, "|dark");
+    judged(t, [row(1, { rule: "copy.broken", class: "implicit", screen: dark, measured: 1, expected: 0, witnesses: [] }), row(2, { rule: "states.recovery", class: "implicit", screen: dark, measured: 1, expected: 0, witnesses: [] })]);
+    const gh = fakeGh([
+      { number: 5, title: `${tk("copy.broken", ORDER)} — broken_tokens 1 → 0`, url: "https://github.com/o/r/issues/5", state: "CLOSED", stateReason: "NOT_PLANNED" },
+      { number: 9, title: `${tk("states.recovery", ORDER)} — fields_lost 1 → 0`, url: "https://github.com/o/r/issues/9", state: "OPEN", stateReason: null },
+    ]);
+    const r = await file(t, gh);
+    expect(gh.created()).toEqual([]);
+    expect(rowsOf(t)[tk("copy.broken", dark)]).toMatchObject({ state: "closed", issue: "https://github.com/o/r/issues/5" });
+    expect(rowsOf(t)[tk("states.recovery", dark)]).toMatchObject({ state: "open", issue: "https://github.com/o/r/issues/9" });
+    expect(r.lines.some((l: string) => l.startsWith("filed:"))).toBe(false);
+  });
+
+  it("a queued row of the other theme moves to the new key (no debt left behind); a colour rule has no twin", async () => {
+    const t = cycle();
+    const dark = ORDER.replace(/\|light$/, "|dark");
+    const old = (rule: string) => ({ rule, screen: ORDER, class: "implicit", severity: "S2", state: "queued", issue: null, first: "20000101000000-0123abcd", last: "20000101000000-0123abcd" });
+    writeTasteState(t.main, { version: 1, journeys: { "order-to-cash": { judged: t.runId, best: null, rows: { [tk("copy.broken", ORDER)]: old("copy.broken") } } } });
+    judged(t, [row(1, { rule: "copy.broken", class: "implicit", screen: dark, measured: 1, expected: 0, witnesses: [] })]);
+    await file(t, fakeGh());
+    expect(Object.keys(rowsOf(t))).toEqual([tk("copy.broken", dark)]);
+    expect(themeTwin(tk("colour.dark-contrast", dark), "colour.dark-contrast")).toBeNull();
+    expect(themeTwin(tk("copy.broken", dark), "copy.broken")).toBe(tk("copy.broken", ORDER));
   });
 
   it("everything goes through scrub: a secret in a row stops the filing before gh files anything", async () => {

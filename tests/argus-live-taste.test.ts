@@ -22,6 +22,8 @@ import { COMMANDS } from "../plugins/sapu/scripts/argus-live-pw.mjs";
 // @ts-expect-error — plain ESM script without types
 import { TASTE_INIT, ruleExpression as tasteRuleExpression } from "../plugins/sapu/scripts/argus-live-taste.mjs";
 // @ts-expect-error — plain ESM script without types
+import { THEME_READ } from "../plugins/sapu/scripts/argus-live-session.mjs";
+import { themeTwin } from "../plugins/sapu/scripts/argus-live-map.mjs";
 import { ARCHETYPES, BAR_FILE, CURATOR_FILE, pruneTaste, TASTE_KEY_MARK, tasteOff, CW_WORDS, explicitMedia, FAMILIES, laneOnly, loadBar, readCuratorFile, SUBSTITUTIONS, tokensPx, validateCurator, loadTaste, MEDIA_READ, readTasteState, RENDER_ATTRIBUTES, ROW_STATES, routeMatches, SCREEN_KEY, STALE_MONTHS, staleBands, WIDTH_BUCKETS, widthBucket, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DEFAULTS, TASTE_DRAIN, TASTE_EVENTS, TASTE_EVENTS_MAX, TASTE_FILE, TASTE_KEYS, TASTE_STATE_FILE, tasteEventFault, titleKey, validateBar, validateTaste, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
 
 type Obj = Record<string, any>;
@@ -471,6 +473,37 @@ describe("the page-side taste buffer, its drain and the media restore (Task 0.1'
   it("counts only the rendering attributes of decision 1, never a data-* attribute", () => {
     expect(RENDER_ATTRIBUTES).toEqual(["class", "style", "hidden", "aria-hidden", "open", "disabled", "aria-expanded", "aria-selected", "aria-busy"]);
     expect(RENDER_ATTRIBUTES.some((a: string) => a.startsWith("data-"))).toBe(false);
+  });
+
+  it("themeTwin: a screen or title key's other-theme twin; null for a key that ends in no theme", () => {
+    expect(themeTwin("/a/:id|1440|light")).toBe("/a/:id|1440|dark");
+    expect(themeTwin("taste:copy.broken:/a|390|dark")).toBe("taste:copy.broken:/a|390|light");
+    expect(themeTwin("taste:copy.broken:/a")).toBeNull();
+    expect(themeTwin("/a|1440|lightish")).toBeNull();
+  });
+
+  it("keys a screen by the theme the page renders (root color-scheme, meta), the media's only when the page names both or neither", () => {
+    const theme = (scheme: string, dark: boolean, meta: string | null = null) => {
+      const ctx: Obj = {
+        matchMedia: (q: string) => ({ matches: dark && q === "(prefers-color-scheme: dark)" }),
+        getComputedStyle: () => ({ colorScheme: scheme }),
+        document: { documentElement: {}, querySelector: () => (meta === null ? null : { content: meta }) },
+      };
+      vm.createContext(ctx);
+      return vm.runInContext(THEME_READ, ctx).colorScheme;
+    };
+    expect(theme("dark", false)).toBe("dark");
+    expect(theme("only dark", false)).toBe("dark");
+    expect(theme("light", true)).toBe("light");
+    expect(theme("light dark", false)).toBe("light");
+    expect(theme("light dark", true)).toBe("dark");
+    expect(theme("normal", false)).toBe("light");
+    expect(theme("normal", true)).toBe("dark");
+    expect(theme("normal", false, "dark")).toBe("dark");
+    // The root's own scheme wins over the meta's boilerplate; the meta speaks only for a root left normal.
+    expect(theme("dark", false, "light dark")).toBe("dark");
+    expect(theme("light", true, "dark")).toBe("light");
+    expect(theme("normal", true, "light dark")).toBe("dark");
   });
 
   it("reads the page's media as explicit values, and restores only explicit values, never null", () => {

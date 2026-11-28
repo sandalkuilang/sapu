@@ -5,7 +5,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
-import { basename, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { alive, cleanTemps, committed, example, freePort, git, homeWithCli, liveContract, liveRun, makeShim, now, setLock, tempDir, until } from "./helpers/argus-live";
@@ -18,7 +18,7 @@ import { checkEgress, egressAllowed, portHolder } from "../plugins/sapu/scripts/
 // @ts-expect-error — plain ESM script without types
 import { renewRun, status, statusJson, up } from "../plugins/sapu/scripts/argus-live-instance.mjs";
 // @ts-expect-error — plain ESM script without types
-import { allocatePorts, bringUpRest, bringUpStore, checkStore, instanceEnv, makeHome, makeWorktree, portFree, runSetup, shellArgv, startEntry, waitHealth } from "../plugins/sapu/scripts/argus-live-start.mjs";
+import { allocatePorts, bringUpRest, bringUpStore, checkStore, instanceEnv, keepFailed, makeHome, makeWorktree, portFree, runSetup, shellArgv, startEntry, waitHealth } from "../plugins/sapu/scripts/argus-live-start.mjs";
 // @ts-expect-error — plain ESM script without types
 import { appendEnd, readLock, renew, staleRecords, takeLock } from "../plugins/sapu/scripts/argus-live-lock.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -874,6 +874,64 @@ describe("argus-live instance — worktree, environment, setup", () => {
     expect(seen.env).not.toHaveProperty("ARGUS_TEST_LEAK");
     expect(existsSync(join(wt, "$NOT_EXPANDED"))).toBe(true);
   }, 30_000);
+
+  it("a failing setup step's output and the files it names under HOME are kept (masked) where down cannot delete them", async () => {
+    const wt = makeWorktree(committed(), runId());
+    const home = tempDir();
+    const keep = join(tempDir(), "logs", "setup");
+    const debug = join(home, ".npm", "_logs", "debug-0.log");
+    mkdirSync(dirname(debug), { recursive: true });
+    writeFileSync(debug, "verbose stack ENOTFOUND registry with s3cr3t-value\n");
+    const step = node(`console.log('npm notice x'); console.error('npm error A complete log of this run can be found in: ' + ${JSON.stringify(debug)}); console.error('see /etc/hosts'); process.exit(196)`);
+    const err = await runSetup(wt, { setup: [step] }, { ...PATH(), HOME: home }, { deadline: later(600), keep, secrets: { T: "s3cr3t-value" } }).catch((e: Error) => e);
+    expect(String(err)).toMatch(new RegExp(`exited 196: .*; output in ${keep.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/setup\\.log, with 1 file\\(s\\) it names$`));
+    expect(readFileSync(join(keep, "setup.log"), "utf8")).toContain("npm error A complete log");
+    expect(readFileSync(join(keep, "debug-0.log"), "utf8")).toBe("verbose stack ENOTFOUND registry with ***\n");
+    expect(readdirSync(keep).sort()).toEqual(["debug-0.log", "setup.log"]); // /etc/hosts is outside HOME and the worktree
+    expect(statSync(join(keep, "setup.log")).mode & 0o777).toBe(0o600);
+    // The printed message masks a secret's encoded forms too: the orchestrator reads it.
+    const enc = node(`console.error('connect postgres://u:' + encodeURIComponent('p@ss-w0rd-123') + '@db/x ' + Buffer.from('p@ss-w0rd-123').toString('base64')); process.exit(2)`);
+    const msg = String(await setup(wt, [enc], { secrets: { DB: "p@ss-w0rd-123" } }).catch((e: Error) => e));
+    expect(msg).toContain("postgres://u:***@db/x ***");
+    // Without keep, nothing is kept and the message is as before.
+    await expect(setup(wt, [node("console.error('boom'); process.exit(3)")])).rejects.toThrow(/exited 3: boom$/);
+  }, 30_000);
+
+  it("keepFailed keeps the last five files a failure names, never one a symlink or .. leads out of HOME, a clash renamed", () => {
+    const home = tempDir();
+    const outside = tempDir();
+    writeFileSync(join(outside, "id_rsa"), "TOP-SECRET-OUTSIDE");
+    symlinkSync(outside, join(home, "link"));
+    mkdirSync(join(home, "mods", "a"), { recursive: true });
+    mkdirSync(join(home, "mods", "b"), { recursive: true });
+    for (const f of ["a/index.js", "a/install.js", "b/index.js", "b/install.js"]) writeFileSync(join(home, "mods", f), f);
+    writeFileSync(join(home, "debug-0.log"), "the real cause");
+    const frames = ["a/index.js", "a/install.js", "b/index.js", "b/install.js"].map((f) => `    at x (${join(home, "mods", f)}:1:1)`);
+    const text = [`npm error path ${join(home, "mods", "a")}`, ...frames, `cat ${join(home, "link", "id_rsa")} ${join(home, "mods", "..", "..", basename(outside), "id_rsa")}`, `npm error A complete log of this run can be found in: ${join(home, "debug-0.log")}`].join("\n");
+    const keep = join(tempDir(), "setup");
+    expect(keepFailed(text, [home], keep, {})).toBe(`; output in ${join(keep, "setup.log")}, with 5 file(s) it names`);
+    expect(readdirSync(keep).sort()).toEqual(["3-index.js", "4-install.js", "debug-0.log", "index.js", "install.js", "setup.log"]);
+    expect(readFileSync(join(keep, "debug-0.log"), "utf8")).toBe("the real cause");
+    expect(readdirSync(keep).map((f) => readFileSync(join(keep, f), "utf8")).join("")).not.toContain("TOP-SECRET-OUTSIDE");
+    // A path ending a sentence is still the file; an env file is never kept; a secret is masked in its encoded forms too.
+    const wt2 = tempDir();
+    writeFileSync(join(wt2, ".env"), "DB_PASSWORD=p@ss-w0rd-123");
+    writeFileSync(join(home, "npm.log"), `url postgres://u:${encodeURIComponent("p@ss-w0rd-123")}@db/x and ${Buffer.from("p@ss-w0rd-123").toString("base64")}`);
+    const keep2 = join(tempDir(), "setup");
+    expect(keepFailed(`see ${join(home, "npm.log")}. and ${join(wt2, ".env")}`, [home, wt2], keep2, { DB_PASSWORD: "p@ss-w0rd-123" })).toBe(`; output in ${join(keep2, "setup.log")}, with 1 file(s) it names`);
+    expect(readdirSync(keep2).sort()).toEqual(["npm.log", "setup.log"]);
+    const kept = readFileSync(join(keep2, "npm.log"), "utf8");
+    expect(kept).not.toContain(encodeURIComponent("p@ss-w0rd-123"));
+    expect(kept).not.toContain(Buffer.from("p@ss-w0rd-123").toString("base64"));
+    // Files that hold secrets by their kind are never kept.
+    for (const f of [".npmrc", ".envrc", "credentials.json", "prod.env", "id_ed25519", "tls.key"]) writeFileSync(join(home, f), "UNDECLARED-TOKEN");
+    const keep3 = join(tempDir(), "setup");
+    expect(keepFailed([".npmrc", ".envrc", "credentials.json", "prod.env", "id_ed25519", "tls.key"].map((f) => join(home, f)).join(" "), [home], keep3, {})).toBe(`; output in ${join(keep3, "setup.log")}`);
+    expect(readdirSync(keep3)).toEqual(["setup.log"]);
+    // A keep that cannot be written never hides the step's own error.
+    expect(keepFailed(text, [home], join(home, "debug-0.log", "under-a-file"), {})).toBe("");
+    expect(keepFailed(text, [home], null, {})).toBe("");
+  });
 
   it("a failing setup step is reported with its own error, every secret value masked", async () => {
     const wt = makeWorktree(committed(), runId());
@@ -4087,7 +4145,7 @@ describe("argus-live — up, up --fresh, renew, status and the CLI", () => {
       git(main, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qam", "setup");
       const bad = go(["up"]);
       expect(bad.code).toBe(2);
-      expect(bad.out).toMatch(/^failed: setup \/bin\/sh -c .* \*\*\* exited 3: token \*\*\* \(up step 4 worktree\)$/m);
+      expect(bad.out).toMatch(/^failed: setup \/bin\/sh -c .* \*\*\* exited 3: token \*\*\*; output in \S+\/logs\/setup\/setup\.log \(up step 4 worktree\)$/m);
       expect(balanced(main)).toBe(true);
       expect(go(["bogus"]).code).toBe(2);
       for (const o of outs) expect(o).not.toContain(PW);

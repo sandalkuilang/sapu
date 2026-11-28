@@ -39,6 +39,34 @@ const LOADER_FNS = String.raw`const SKELETON = /(^|[-_])(skeleton|shimmer)([-_]|
   const looping = (a) => Boolean(a.effect && a.effect.target && !a.effect.pseudoElement && a.playState === "running" && a.effect.getComputedTiming().iterations === Infinity);`;
 
 /**
+ * A page expression → the loaders the viewport shows now (0 once settled), by the feedback clock's busy signals narrowed
+ * so decoration is none: an `aria-busy` region; a progressbar with no value nor `aria-valuetext`; a rotating infinite
+ * animation up to 96 px; a skeleton (skeleton/shimmer-classed bare box, or bare boxes animated forever whose class says
+ * a load or that share one animation). An svg is never a skeleton; off screen counts nothing.
+ */
+export const LOADING_READ = String.raw`(() => {
+  ${LOADER_FNS}
+  const V = { checkOpacity: true, checkVisibilityCSS: true }, box = (el) => el.getBoundingClientRect(), doc = document;
+  const on = (el) => { if (!el || el.nodeType !== 1) return false; const r = box(el); return el.isConnected && (typeof el.checkVisibility !== "function" || el.checkVisibility(V)) && r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+  const svg = (el) => typeof SVGElement !== "undefined" && el instanceof SVGElement, LOADISH = /(^|[-_])(pulse|placeholder|loading|skeleton|shimmer)([-_]|$)/i;
+  let n = 0;
+  for (const el of doc.querySelectorAll('[aria-busy="true"]')) if (on(el)) n += 1;
+  for (const el of doc.querySelectorAll("[role=progressbar], progress")) if (on(el) && !(el.tagName === "PROGRESS" ? el.hasAttribute("value") : el.hasAttribute("aria-valuenow") || el.hasAttribute("aria-valuetext"))) n += 1;
+  const boxes = [];
+  for (const a of doc.getAnimations ? doc.getAnimations() : []) {
+    if (!looping(a) || !on(a.effect.target)) continue;
+    const t = a.effect.target;
+    if (rotates(a)) { if (box(t).width <= 96 && box(t).height <= 96) n += 1; }
+    else if (!svg(t) && bare(t) && !boxes.some((b) => b.t === t)) boxes.push({ t, name: String(a.animationName || a.id || "") });
+  }
+  // Rows of one skeleton share their animation; two decorations with animations of their own are no list.
+  const same = (b) => b.name !== "" && boxes.filter((x) => x.name === b.name).length >= 2;
+  n += boxes.filter((b) => same(b) || [...b.t.classList].some((k) => LOADISH.test(k))).length;
+  for (const el of doc.querySelectorAll('[class*="skeleton" i], [class*="shimmer" i]')) if (!boxes.some((b) => b.t === el) && [...el.classList].some((k) => SKELETON.test(k)) && on(el) && bare(el)) n += 1;
+  return n;
+})()`;
+
+/**
  * The feedback clock of the taste recorders' world (argus-live-browser.mjs TASTE_WORLD), once a document after the
  * taste buffer: `input` records (pointerdown with the main button, click, dblclick, submit, keydown of Enter or Space,
  * and typing as `input`, one record per burst), the first rendering change after each (`change`: an added node or text

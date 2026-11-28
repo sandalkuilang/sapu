@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { slotConfig, slotDir, writeSlotConfig } from "./argus-live-browser.mjs";
 import { CREATED, expandConfig, loadLive } from "./argus-live-config.mjs";
-import { readLock } from "./argus-live-lock.mjs";
+import { liveDir, readLock } from "./argus-live-lock.mjs";
 import { run, tempBeside, withFileLock } from "./argus-live-proc.mjs";
 import { readRun, updateRun } from "./argus-live-run.mjs";
 import { bindSeed, readSeed } from "./argus-live-seed.mjs";
@@ -331,8 +331,10 @@ function allocationKeysQuiet(accounts, live) {
  * Hands slot `slot` off (spec §7): its current token retires (its hash moves to `retired`), a new token
  * is minted for the next generation with a fresh budget (a fresh state.json, under the slot's lock, so no
  * call of the old token is counted into it) → `{slot, token, generation, journey, accounts}`. The browser
- * sessions stay open: the next explorer continues where the last stopped. Refused past generation 3
- * (`refused: slot <n> already had two handoffs`) and for a slot never minted.
+ * sessions stay open. `walk` says what the next explorer does (charter it so): `continue` where the last stopped
+ * when its return was a handoff (or it returned nothing), `anew` when it was done or aborted: a fresh walk whose
+ * path starts at a `goto` and uses no value an earlier generation saved (walkedPath, submit). Refused past
+ * generation 3 (`refused: slot <n> already ran three generations (two handoffs or re-walks)`) and for a slot never minted.
  */
 export async function handoffSlot(main, slot) {
   const { lock, rec } = cycle(main);
@@ -353,7 +355,7 @@ export async function handoffSlot(main, slot) {
         (prev) => {
           const cur = prev && prev.slots && prev.slots[n];
           if (!cur) throw new Error(`refused: slot ${slot} was never minted`);
-          if (cur.generation >= MAX_GENERATION) throw new Error(`refused: slot ${slot} already had two handoffs`);
+          if (cur.generation >= MAX_GENERATION) throw new Error(`refused: slot ${slot} already ran three generations (two handoffs or re-walks)`);
           entry = { ...cur, generation: cur.generation + 1, tokenHash: sha256(token), retired: [...(cur.retired ?? []), ...(cur.tokenHash ? [cur.tokenHash] : [])], submitted: false };
           return { ...prev, slots: { ...prev.slots, [n]: entry } };
         },
@@ -367,7 +369,13 @@ export async function handoffSlot(main, slot) {
     },
     { waitMs: slotLockWaitMs(settle) },
   );
-  return reply(slot, token, entry);
+  let was = null;
+  try {
+    was = JSON.parse(fs.readFileSync(path.join(liveDir(main), lock.runId, "returns", `${slot}.${entry.generation - 1}.json`), "utf8")).status;
+  } catch {
+    was = null;
+  }
+  return { ...reply(slot, token, entry), walk: was === "done" || was === "aborted" ? "anew" : "continue" };
 }
 
 /**

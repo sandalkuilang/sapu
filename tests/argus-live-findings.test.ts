@@ -2457,6 +2457,12 @@ describe("argus-live map-check", () => {
     });
   }
 
+  it("a root written ./src/routes/ is the root src/routes: its journeys stay", () => {
+    const t = mapRepo();
+    t.map([journey("ok", [BUY, SETTLE])], { roots: ["./src/routes/", "src/jobs/"] });
+    expect(mapCheck(t.main).kept.map((j: Obj) => j.id)).toEqual(["ok"]);
+  });
+
   it("drops a later duplicate id and an id that is not kebab-case; the route / needs only an anchor under roots", () => {
     const t = mapRepo();
     const home = { ...BUY, route: "/" };
@@ -2748,7 +2754,7 @@ describe("argus-live map mode", () => {
     const back = { roots: ["src/routes"], journeys: [{ id: "a", domain: "billing", title: "A again", money: true, global: false, goal: "g2", steps: [SETTLE] }, { id: "c", domain: "sales", title: "C", money: false, global: true, goal: "g3", steps: [BUY] }] };
     expect(mergeMap(prev, back, { head: "new" })).toEqual({
       head: "new",
-      roots: ["src/routes"],
+      roots: ["src"],
       dropped: prev.dropped,
       journeys: [
         { ...a, domain: "billing", title: "A again", money: true, global: false, goal: "g2", steps: [SETTLE] },
@@ -2757,6 +2763,17 @@ describe("argus-live map mode", () => {
       ],
     });
     expect(mergeMap(null, back, { head: "new" })).toEqual({ head: "new", roots: ["src/routes"], dropped: [], journeys: back.journeys.map((j) => ({ ...j, lastCycle: null })) });
+  });
+
+  it("map-check --merge never narrows the roots: a seed map's scoped roots keep the journeys outside its scope checkable", () => {
+    const prev = { head: "old", roots: ["apps/web/src/routes", "apps/api/src/modules/hr"], dropped: [], journeys: [] };
+    const back = { roots: ["apps/web/src/routes/$locale/_admin/hr", "apps/web/src/features/notifications", "apps/api/src/modules/hr", "apps/api/src/lib/"], journeys: [] };
+    expect(mergeMap(prev, back, { head: "new" }).roots).toEqual(["apps/web/src/routes", "apps/api/src/modules/hr", "apps/web/src/features/notifications", "apps/api/src/lib"]);
+    expect(mergeMap({ journeys: [] }, back, { head: "new" }).roots).toEqual(["apps/web/src/routes/$locale/_admin/hr", "apps/web/src/features/notifications", "apps/api/src/modules/hr", "apps/api/src/lib"]);
+    // A trailing slash is the same root, never one under the other: neither is lost.
+    expect(mergeMap({ roots: ["apps/web/src", "apps/api"], journeys: [] }, { roots: ["apps/web/src/"], journeys: [] }, { head: "new" }).roots).toEqual(["apps/web/src", "apps/api"]);
+    expect(mergeMap(null, { roots: ["a", "a/", "a//"], journeys: [] }, { head: "new" }).roots).toEqual(["a"]);
+    expect(mergeMap({ roots: ["apps/web"], journeys: [] }, { roots: ["./apps/web/src"], journeys: [] }, { head: "new" }).roots).toEqual(["apps/web"]);
   });
 
   it("map-check --merge stamps the worktree's commit, not MAIN's HEAD", async () => {

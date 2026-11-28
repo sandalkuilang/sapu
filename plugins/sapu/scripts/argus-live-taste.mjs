@@ -69,7 +69,9 @@ export const TASTE_SOURCE = String.raw`(arg) => {
     const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B), m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B), s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
     return Math.hypot(1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s);
   };
-  const rootScheme = norm(cs(doc.documentElement).colorScheme + " " + ((doc.querySelector('meta[name="color-scheme"]') || {}).content || ""));
+  // The root's own color-scheme first, the meta only for a root left normal (as CSS applies it, and as THEME_READ keys the screen).
+  const rootOwn = norm(cs(doc.documentElement).colorScheme);
+  const rootScheme = /dark|light/.test(rootOwn) ? rootOwn : norm((doc.querySelector('meta[name="color-scheme"]') || {}).content || "");
   const canvasBg = /dark/.test(rootScheme) && (!/light/.test(rootScheme) || media.dark) ? { r: 18, g: 18, b: 18, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
   // The colour behind an element's content, composited up its ancestors; null over an image or a gradient (unknown).
   const behindOf = new Map();

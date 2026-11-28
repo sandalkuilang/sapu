@@ -1831,7 +1831,7 @@ describe("argus-live slots and tokens", () => {
     expect(readSlotState(dir)).toEqual({ calls: 0, loops: {}, sessions: { "buyer.1": { signedIn: true } }, blockedOffset: 10, proxyBlocked: ["http://a:1"], blockedReported: ["http://a:1"], created: { "buyer.1": { user: "u", password: "p" } } });
     const three = await handoffSlot(r.main, 1);
     expect(three.generation).toBe(3);
-    await expect(handoffSlot(r.main, 1)).rejects.toThrow("refused: slot 1 already had two handoffs");
+    await expect(handoffSlot(r.main, 1)).rejects.toThrow("refused: slot 1 already ran three generations (two handoffs or re-walks)");
     expect(readRun(r.main).slots["1"].retired).toEqual([sha(one.token), sha(two.token)]);
     await expect(handoffSlot(r.main, 2)).rejects.toThrow("refused: slot 2 was never minted");
   }, 30_000);
@@ -3217,7 +3217,10 @@ describe("argus-live submit and intake", () => {
     const t = await submitRun();
     expect((await t.send(t.token, good({ status: "handoff", next: "settle the order" }))).code).toBe(0);
     const next = await handoffSlot(t.main, 1);
+    expect(next.walk).toBe("continue");
     expect((await t.send(next.token, good({ status: "done" }))).out).toEqual(["submitted: slot 1 generation 2 status done"]);
+    // A generation after a done one walks anew: the reply says so, for its charter.
+    expect((await handoffSlot(t.main, 1)).walk).toBe("anew");
     expect(returnsOf(t).sort()).toEqual(["1.1.json", "1.2.json"]);
     const lines = intake(t.main, 1);
     const summaries = lines.filter((l: string) => !l.startsWith("<<<"));

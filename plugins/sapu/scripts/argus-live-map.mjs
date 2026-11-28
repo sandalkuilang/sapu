@@ -128,7 +128,8 @@ const HISTORY = ["lastCycle", "lastHead", "filed"];
 
 /**
  * `prev` (the map as it stands, or null) with the returned map `value` merged in (spec §6 "Refresh", decision
- * 20) → the new map: `head` the commit the map was built at, `roots` replaced, a journey of a known id given
+ * 20) → the new map: `head` the commit the map was built at, `roots` the old and the returned ones (a root under
+ * another dropped: a seed map's narrower roots never drop the journeys outside its scope), a journey of a known id given
  * the returned domain, title, flags, goal and steps (keeping lastCycle, lastHead and filed), a new id
  * appended (`lastCycle: null`), every other journey and `dropped` kept. `seeds` (`[{kind, ref}]`, seedsOf: the
  * source a seed map slot read, spec §19.12) are added to each returned journey's `seeds`, once each; the
@@ -150,7 +151,10 @@ export function mergeMap(prev, value, { head, seeds = [] }) {
     return seeded({ ...j, ...r, ...Object.fromEntries(HISTORY.filter((k) => Object.hasOwn(j, k)).map((k) => [k, j[k]])) });
   });
   for (const j of back.values()) journeys.push(seeded({ ...j, lastCycle: null }));
-  return { ...before, head, roots: value.roots, dropped: before.dropped ?? [], journeys };
+  // A merge never narrows the roots: a seed map's roots cover its scope only, and the kept journeys are checked against them.
+  const all = [...new Set([...(Array.isArray(before.roots) ? before.roots : []), ...(value.roots ?? [])].map((r) => String(r).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "")).filter(Boolean))];
+  const roots = all.filter((r) => !all.some((o) => o !== r && under(r, o)));
+  return { ...before, head, roots, dropped: before.dropped ?? [], journeys };
 }
 
 /**
@@ -180,8 +184,10 @@ export function visitJourney(map, id, { cycle, head, filed = [] }) {
 
 /** `p` is the root `r` or lies under it (both repo-relative). */
 const under = (p, r) => {
-  const root = r.replace(/\/+$/, "");
-  return root !== "" && (p === root || p.startsWith(`${root}/`));
+  // Both sides as one spelling: `./apps/web/` and `apps/web` are one root, `./apps/web/x.ts` a file under it.
+  const norm = (x) => String(x).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+  const [file, root] = [norm(p), norm(r)];
+  return root !== "" && (file === root || file.startsWith(`${root}/`));
 };
 
 /** A route's last path segment that is not a parameter (`:id`, `[id]`, `{id}`, `*`), lower case; null for `/`. */
@@ -371,6 +377,17 @@ export function score(j, { cycle, flagged = [], commits = 0, taste = 1 }) {
 }
 
 /** A confirmed taste row's weight in its journey's debt (phase 7 decision 18): S1 weighs as S2. */
+/**
+ * A screen or title key's other-theme twin, null for a key with no theme or for a colour rule (`rule`): keyed by the
+ * rendered theme since 2.36.5 (by the media before), the same finding under the other theme is one finding to the
+ * filing, the state and the owner's rulings. A colour finding is its theme's own.
+ */
+export const themeTwin = (key, rule = null) => {
+  if (typeof rule === "string" && rule.startsWith("colour.")) return null;
+  const m = /\|(light|dark)$/.exec(String(key));
+  return m ? `${String(key).slice(0, m.index)}|${m[1] === "light" ? "dark" : "light"}` : null;
+};
+
 const DEBT = { S1: 2, S2: 2, S3: 1, S4: 0.5 };
 
 /**
@@ -386,8 +403,14 @@ export function tasteFactor(state, id, accept = []) {
   if (!j || j.judged === null) return 1.5;
   let debt = 0;
   let polish = 0;
+  // A row and its other-theme twin (themeTwin) are one finding: its debt counts once, at the heavier severity.
+  const one = new Map();
   for (const r of Object.values(j.rows)) {
-    if (r.state !== "queued" || accept.some((a) => a.rule === r.rule && a.key === r.screen)) continue;
+    if (r.state !== "queued" || accept.some((a) => a.rule === r.rule && (a.key === r.screen || a.key === themeTwin(r.screen, r.rule)))) continue;
+    const k = themeTwin(r.screen, r.rule) === null ? `${r.rule} ${r.screen}` : `${r.rule} ${String(r.screen).replace(/\|(light|dark)$/, "")}`;
+    if (!one.has(k) || (DEBT[r.severity] ?? 0) > (DEBT[one.get(k).severity] ?? 0)) one.set(k, r);
+  }
+  for (const r of one.values()) {
     if (r.severity === "S4") polish += DEBT.S4;
     else debt += DEBT[r.severity] ?? 0;
   }

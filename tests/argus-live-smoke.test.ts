@@ -520,14 +520,37 @@ describe("the explorer's return: path and heal (spec §19.4, §19.9)", () => {
     const head = PATH().slice(0, 8);
     put(1, { journey: "j1", status: "handoff", path: head });
     put(2, { journey: "j1", status: "done", path: [{ context: { viewport: 390 } }, ...PATH().slice(8)] });
-    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: PATH() });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: PATH(), last: "done" });
     // A gap: the third generation went on from a page the join never reached.
     put(2, { journey: "j1", status: "handoff" });
     put(3, { journey: "j1", status: "done", path: PATH().slice(8) });
-    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: head });
-    expect(walkedPath(dir, 1, 3)).toEqual({ journey: "j1", path: head });
-    expect(walkedPath(dir, 1, 1)).toEqual({ journey: null, path: [] });
-    expect(walkedPath(dir, 2)).toEqual({ journey: null, path: [] });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: head, last: "handoff" });
+    expect(walkedPath(dir, 1, 3)).toEqual({ journey: "j1", path: head, last: "handoff" });
+    expect(walkedPath(dir, 1, 1)).toEqual({ journey: null, path: [], last: null });
+    expect(walkedPath(dir, 2)).toEqual({ journey: null, path: [], last: null });
+  });
+
+  it("walkedPath joins only after a handoff: a generation after a done or aborted one is a new walk that replaces the join", () => {
+    const dir = tempDir();
+    const put = (g: number, ret: Obj) => writeFileSync(join(dir, `1.${g}.json`), JSON.stringify(ret));
+    const head = PATH().slice(0, 8);
+    const again = [{ context: { viewport: 390 } }, ...PATH()];
+    put(1, { journey: "j1", status: "done", path: head });
+    put(2, { journey: "j1", status: "done", path: again });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: again, last: "done" });
+    // What submit reads for generation 2: gen 1 was done, so gen 2 walks anew and nothing leads its path.
+    expect(walkedPath(dir, 1, 2)).toEqual({ journey: "j1", path: head, last: "done" });
+    put(1, { journey: "j1", status: "aborted", path: head });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: again, last: "done" });
+    put(3, { journey: "j1", status: "done", path: PATH().slice(8) });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: PATH().slice(8), last: "done" });
+    // A pathless aborted generation between two walks is skipped, never the end: the newest walk is replayed.
+    put(2, { journey: "j1", status: "aborted", path: [] });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: PATH().slice(8), last: "done" });
+    // A pathless handoff ends the join: its successor went on from a page nobody recorded.
+    put(1, { journey: "j1", status: "handoff" });
+    put(2, { journey: "j1", status: "done", path: again });
+    expect(walkedPath(dir, 1)).toEqual({ journey: null, path: [], last: "handoff" });
   });
 
   it("refuses a path the path mode refuses, naming the step", () => {

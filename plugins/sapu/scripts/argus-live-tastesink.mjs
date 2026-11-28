@@ -3,10 +3,10 @@
 // rule needs, through the routed fault or the AI drive), and hands the measurement back to argus-live-tastejudge.mjs
 // tasteConfirm. Split from the judge, which decides with what this measures.
 import { AIUX_DRIVE, driveArg, faultArm } from "./argus-live-aiux.mjs";
-import { EASE_SOURCE, FAULT_SOURCE, RECOVERY_SOURCE, ruleExpression as easeExpression } from "./argus-live-ease.mjs";
-import { routeTemplate } from "./argus-live-session.mjs";
+import { EASE_SOURCE, FAULT_SOURCE, LOADING_READ, RECOVERY_SOURCE, ruleExpression as easeExpression } from "./argus-live-ease.mjs";
+import { routeTemplate, THEME_READ } from "./argus-live-session.mjs";
 import { censusOf, rulesFor as tasteRules, ruleExpression as tasteExpression } from "./argus-live-taste.mjs";
-import { FAMILIES, loadBar, MEDIA_READ } from "./argus-live-tastecfg.mjs";
+import { FAMILIES, loadBar } from "./argus-live-tastecfg.mjs";
 import { WORLD_EVAL } from "./argus-live-world.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -78,8 +78,8 @@ export function confirmSink(rows, { routes, settleMs, bar = loadBar(), cfg = nul
   const more = group.length > 1 ? { ids, exprs: ids.filter((id) => !MEDIA_RULES.includes(id) && (media || id !== row.rule)).map(exprOf) } : {};
   const mode = !row ? {} : media ? {} : ai ? { drive: AIUX_DRIVE, driveArg: driveArg(row.rule, prohibited) } : row.rule === "states.recovery" ? {} : { expr: exprOf(row.rule) };
   const target = probe && probe.target ? { recovery: Boolean(probe.target.recovery) && !off.has("states.recovery"), error: Boolean(probe.target.error) && !off.has("states.error") } : null;
-  const P = probe ? { screens: probe.screens, media: MEDIA_READ, target, errorExpr: target && target.error ? easeExpression("states.error") : null, fault: target && target.error ? FAULT_SOURCE : null, prohibited: (Array.isArray(prohibited) ? prohibited : []).filter((x) => typeof x === "string" && x.trim() !== "").map((x) => x.toLowerCase()).slice(0, 50) } : null;
-  const S = { rule: row ? row.rule : null, route, width: Number(width), routes, settleMs, media, ...(needCensus ? { census: String(censusOf), rules: String(tasteRules), bar: { version: bar.version, rules: bar.rules.filter((r) => mediaIds.includes(r.id) || firstMedia.includes(r.id)), frames: bar.frames }, cfg: frame, mediaIds, firstMedia } : {}), ...((row && row.rule === "states.recovery") || (target && target.recovery) ? { recover: RECOVERY_SOURCE, ease: EASE_SOURCE } : {}), ...mode, ...more, probe: P, world: world ? WORLD_EVAL : null };
+  const P = probe ? { screens: probe.screens, media: THEME_READ, target, errorExpr: target && target.error ? easeExpression("states.error") : null, fault: target && target.error ? FAULT_SOURCE : null, prohibited: (Array.isArray(prohibited) ? prohibited : []).filter((x) => typeof x === "string" && x.trim() !== "").map((x) => x.toLowerCase()).slice(0, 50) } : null;
+  const S = { rule: row ? row.rule : null, route, width: Number(width), routes, settleMs, media, ...(needCensus ? { census: String(censusOf), rules: String(tasteRules), bar: { version: bar.version, rules: bar.rules.filter((r) => mediaIds.includes(r.id) || firstMedia.includes(r.id)), frames: bar.frames }, cfg: frame, mediaIds, firstMedia } : {}), ...((row && row.rule === "states.recovery") || (target && target.recovery) ? { recover: RECOVERY_SOURCE, ease: EASE_SOURCE } : {}), ...mode, ...more, probe: P, world: world ? WORLD_EVAL : null, loading: LOADING_READ };
   if (row && row.rule === "states.recovery") S.recovering = true;
   const sink = {
     measured: null,
@@ -108,7 +108,14 @@ export function confirmSink(rows, { routes, settleMs, bar = loadBar(), cfg = nul
     // A recorded screen of the journey (its route and width): only there is the page's scheme read, and a read that
     // fails (a page mid-navigation) measures nothing first, never costing the rows their measurement.
     const recorded = Boolean(P) && P.screens.some((k) => k.startsWith(here + "|" + width + "|"));
-    if (at || recorded) await page.waitForLoadState("networkidle", { timeout: S.settleMs }).catch(() => {});
+    if (at || recorded) {
+      await page.waitForLoadState("networkidle", { timeout: S.settleMs }).catch(() => {});
+      // Then the loaders the recorder waited for (LOADING_READ, at most 3 s): the replay measures the screen as settled as it was recorded.
+      const end = Date.now() + Math.min(3_000, S.settleMs);
+      try {
+        while ((await ev(S.loading)) > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+      } catch (e) {}
+    }
     let key = null;
     if (recorded) {
       try {
