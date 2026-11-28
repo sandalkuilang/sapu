@@ -21,7 +21,7 @@ import { browserHome, logsDir, readRun, recordedSecrets } from "./argus-live-run
 import { writeVerdict } from "./argus-live-scrub.mjs";
 import { CREATED, readSlotState, stillLive } from "./argus-live-slots.mjs";
 import { censusOf } from "./argus-live-taste.mjs";
-import { loadBar, loadTaste, SCREEN_KEY, shotName, TASTE_BUDGET_MS, TASTE_DRAIN, tasteEventFault, tasteOff, THEME_READ } from "./argus-live-tastecfg.mjs";
+import { loadBar, loadTaste, SCREEN_KEY, shotName, TASTE_BUDGET_MS, TASTE_DRAIN, tasteEventFault, tasteOff } from "./argus-live-tastecfg.mjs";
 import { WORLD_EVAL } from "./argus-live-world.mjs";
 
 /** The CLI's answer when the session's browser is gone (0.1.22: "The browser '<name>' is not open, please run open first"). */
@@ -259,6 +259,13 @@ export const MAIN_ROWS = `(() => {
   }
   return most;
 })()`;
+
+/**
+ * A page expression → `{colorScheme}`: the theme the page renders, for a screen key. The root's computed `color-scheme`
+ * (the meta only for a root left `normal`); the media's when it names both or neither (shortcut: a class-only theme
+ * with no `color-scheme` is keyed by the media; sample colours if an app needs it). Emulation stays on MEDIA_READ.
+ */
+export const THEME_READ = `(() => { const m = matchMedia("(prefers-color-scheme: dark)").matches; const root = String(getComputedStyle(document.documentElement).colorScheme || "").toLowerCase(); const meta = String((document.querySelector('meta[name="color-scheme"]') || {}).content || "").toLowerCase(); const s = /dark|light/.test(root) ? root : meta; const dark = /dark/.test(s), light = /light/.test(s); return { colorScheme: dark && (!light || m) ? "dark" : light || !m ? "light" : "dark" }; })()`;
 
 /**
  * The recorder, run in the daemon after the observation `o` (the source of `async (page, o, T) => answer`): the same

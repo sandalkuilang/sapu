@@ -35,8 +35,9 @@ import { mintSlot, readSlotState, writeSlotState } from "../plugins/sapu/scripts
 // @ts-expect-error — plain ESM script without types
 import { makeHome, makeWorktree } from "../plugins/sapu/scripts/argus-live-start.mjs";
 // @ts-expect-error — plain ESM script without types
-import { MEDIA_READ, THEME_READ, PASS_OFF, readTasteState, shotName, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DRAIN, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
+import { MEDIA_READ, PASS_OFF, readTasteState, shotName, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DRAIN, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
 import { LOADING_READ } from "../plugins/sapu/scripts/argus-live-ease.mjs";
+import { THEME_READ } from "../plugins/sapu/scripts/argus-live-session.mjs";
 // @ts-expect-error — plain ESM script without types
 import { confirmSink, laneTokens, MEDIA_RULES, tasteConfirm as confirmWithBudget, tasteJudge } from "../plugins/sapu/scripts/argus-live-tastejudge.mjs";
 // @ts-expect-error — plain ESM script without types

@@ -15,7 +15,8 @@ import { down, writeRunFiles } from "../plugins/sapu/scripts/argus-live-run.mjs"
 // @ts-expect-error — plain ESM script without types
 import { filedFile } from "../plugins/sapu/scripts/argus-live-scrub.mjs";
 // @ts-expect-error — plain ESM script without types
-import { readTasteState, shotName, themeTwin, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
+import { readTasteState, shotName, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
+import { themeTwin } from "../plugins/sapu/scripts/argus-live-map.mjs";
 // @ts-expect-error — plain ESM script without types
 import { NO_MAJORITY } from "../plugins/sapu/scripts/argus-live-ease.mjs";
 // @ts-expect-error — plain ESM script without types

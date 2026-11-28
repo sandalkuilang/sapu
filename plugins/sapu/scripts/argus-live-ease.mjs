@@ -39,24 +39,16 @@ const LOADER_FNS = String.raw`const SKELETON = /(^|[-_])(skeleton|shimmer)([-_]|
   const looping = (a) => Boolean(a.effect && a.effect.target && !a.effect.pseudoElement && a.playState === "running" && a.effect.getComputedTiming().iterations === Infinity);`;
 
 /**
- * A page expression → how many loaders the page shows now in the viewport, by the busy signals the feedback clock
- * reads (EASE_INIT), narrowed so a settled page's decoration is no loader: a shown `aria-busy="true"` region; an
- * indeterminate progressbar (no value, no `aria-valuetext`: a stepper is no load); a rotating infinite animation at
- * most 96 px (a spinner; a slowly turning hero is decoration); a skeleton: a `skeleton`/`shimmer`-classed bare box,
- * or a bare box animated forever when its class says a load (`pulse`, `placeholder`, `loading`) or two or more boxes
- * share its animation (a list's rows; a blob or a hero with an animation of its own is decoration). An svg is never a skeleton. Off screen counts nothing (an
- * infinite-scroll sentinel, a hidden template). 0 once the screen settled.
+ * A page expression → the loaders the viewport shows now (0 once settled), by the feedback clock's busy signals narrowed
+ * so decoration is none: an `aria-busy` region; a progressbar with no value nor `aria-valuetext`; a rotating infinite
+ * animation up to 96 px; a skeleton (skeleton/shimmer-classed bare box, or bare boxes animated forever whose class says
+ * a load or that share one animation). An svg is never a skeleton; off screen counts nothing.
  */
 export const LOADING_READ = String.raw`(() => {
   ${LOADER_FNS}
-  const V = { checkOpacity: true, checkVisibilityCSS: true };
-  const shown = (el) => Boolean(el) && el.nodeType === 1 && el.isConnected && (typeof el.checkVisibility !== "function" || el.checkVisibility(V));
-  const box = (el) => el.getBoundingClientRect();
-  const inView = (el) => { const r = box(el); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
-  const on = (el) => shown(el) && inView(el);
-  const svg = (el) => typeof SVGElement !== "undefined" && el instanceof SVGElement;
-  const LOADISH = /(^|[-_])(pulse|placeholder|loading|skeleton|shimmer)([-_]|$)/i;
-  const doc = document;
+  const V = { checkOpacity: true, checkVisibilityCSS: true }, box = (el) => el.getBoundingClientRect(), doc = document;
+  const on = (el) => { if (!el || el.nodeType !== 1) return false; const r = box(el); return el.isConnected && (typeof el.checkVisibility !== "function" || el.checkVisibility(V)) && r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+  const svg = (el) => typeof SVGElement !== "undefined" && el instanceof SVGElement, LOADISH = /(^|[-_])(pulse|placeholder|loading|skeleton|shimmer)([-_]|$)/i;
   let n = 0;
   for (const el of doc.querySelectorAll('[aria-busy="true"]')) if (on(el)) n += 1;
   for (const el of doc.querySelectorAll("[role=progressbar], progress")) if (on(el) && !(el.tagName === "PROGRESS" ? el.hasAttribute("value") : el.hasAttribute("aria-valuenow") || el.hasAttribute("aria-valuetext"))) n += 1;

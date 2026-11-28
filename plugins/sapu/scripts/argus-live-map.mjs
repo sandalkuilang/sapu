@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CREATED, loadLive, ROLE_NAME } from "./argus-live-config.mjs";
 import { run, tempBeside } from "./argus-live-proc.mjs";
-import { loadTaste, readTasteState, TASTE_FILE, tasteOff, themeTwin } from "./argus-live-tastecfg.mjs";
+import { loadTaste, readTasteState, TASTE_FILE, tasteOff } from "./argus-live-tastecfg.mjs";
 
 export const JOURNEYS_FILE = ".argus/journeys.json";
 const NOT_A_MAP = `refused: ${JOURNEYS_FILE} is not a journey map`;
@@ -377,6 +377,17 @@ export function score(j, { cycle, flagged = [], commits = 0, taste = 1 }) {
 }
 
 /** A confirmed taste row's weight in its journey's debt (phase 7 decision 18): S1 weighs as S2. */
+/**
+ * A screen or title key's other-theme twin, null for a key with no theme or for a colour rule (`rule`): keyed by the
+ * rendered theme since 2.36.5 (by the media before), the same finding under the other theme is one finding to the
+ * filing, the state and the owner's rulings. A colour finding is its theme's own.
+ */
+export const themeTwin = (key, rule = null) => {
+  if (typeof rule === "string" && rule.startsWith("colour.")) return null;
+  const m = /\|(light|dark)$/.exec(String(key));
+  return m ? `${String(key).slice(0, m.index)}|${m[1] === "light" ? "dark" : "light"}` : null;
+};
+
 const DEBT = { S1: 2, S2: 2, S3: 1, S4: 0.5 };
 
 /**

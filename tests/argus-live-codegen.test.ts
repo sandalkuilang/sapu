@@ -335,7 +335,7 @@ describe("argus-live codegen — the split into -codegen and -codeproj (phase 7,
     "package.json": "5da67b6735aff632b3a3e5673cad279ba4a0a80c8bf0c61a774ad7364d3db856",
     "playwright.config.ts": "e8564f300b89f2f041c93797ad54efde5df6ea363efb83a93844ea74a5836321",
     "refund.spec.ts": "0125b0b69225d90ac7fb27f00883bf49d214bb65de27336bdda05514271344ec",
-    "support.ts": "cd7372d01a9ba7c6446afb211159673003b7f49acca44ae4d531861d4e3fc77a",
+    "support.ts": "7ca05d5e447613df806ad2fee9c33d6afc81f41fecd6e6f41c5588cddc903b24",
   };
 
   it("leaves every generated file byte-identical", () => {

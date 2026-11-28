@@ -474,14 +474,6 @@ export const TASTE_PEEK = `(typeof document.__argusTastePeek === "function" ? do
 /** A page expression → the media the page answers now, as explicit values `{colorScheme: light|dark, reducedMotion: reduce|no-preference}`. */
 export const MEDIA_READ = `(() => ({ colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light", reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference" }))()`;
 /**
- * A page expression → `{colorScheme: light|dark}`, the theme the page renders, for a screen key: the root's computed
- * `color-scheme` (`<meta name="color-scheme">` only when that is `normal`, as CSS applies it), dark or light when it
- * names one only, the media's when it names both or neither. A page that declares its own scheme (a dark `:root`,
- * a stored preference written as `color-scheme`) is keyed as it shows; one that themes by a class alone and declares
- * no scheme is keyed by the media still (shortcut: no colour sampling; add it if such an app needs its own keys). Emulation and its restore stay on MEDIA_READ.
- */
-export const THEME_READ = `(() => { const m = matchMedia("(prefers-color-scheme: dark)").matches; const root = String(getComputedStyle(document.documentElement).colorScheme || "").toLowerCase(); const meta = String((document.querySelector('meta[name="color-scheme"]') || {}).content || "").toLowerCase(); const s = /dark|light/.test(root) ? root : meta; const dark = /dark/.test(s), light = /light/.test(s); return { colorScheme: dark && (!light || m) ? "dark" : light || !m ? "light" : "dark" }; })()`;
-/**
  * `m` as `page.emulateMedia`'s explicit argument. `null` hands the choice to the OS (dark on a dark-mode machine,
  * Task 0.1), so a dark or reduced-motion pass restores the values MEDIA_READ gave at its start, never null.
  */
@@ -546,17 +538,6 @@ export const TASTE_STATE_FILE = ".argus/taste-state.json";
 export const ROW_STATES = Object.freeze(["queued", "open", "closed", "accepted"]);
 /** A screen key (decision 17): `<route template>|<viewport width>|<light|dark>`. */
 export const SCREEN_KEY = /^\/[^\s|]{0,200}\|[1-9][0-9]{2,3}\|(light|dark)$/;
-/**
- * A screen key's (or title key's) other-theme twin, null for one that ends in no theme. A screen keyed by the theme it
- * renders (THEME_READ, 2.36.5) was keyed by the media before: the same finding on the same route and width under
- * the other theme is one finding to the filing, the state and the owner's rulings, never a second issue. A colour
- * rule (`rule`, when given) has no twin: its finding is that theme's own (dark contrast is not light contrast).
- */
-export const themeTwin = (key, rule = null) => {
-  if (typeof rule === "string" && rule.startsWith("colour.")) return null;
-  const m = /\|(light|dark)$/.exec(String(key));
-  return m ? `${String(key).slice(0, m.index)}|${m[1] === "light" ? "dark" : "light"}` : null;
-};
 /**
  * An issue's title key and the state's row key (decision 19). The screen key's route comes from the page's URL: in a
  * title only a safe charset passes (letters, digits, `/ . _ - : * { } [ ] |`), anything else becomes `_`.
