@@ -400,7 +400,7 @@ export async function up(main, { fresh = false, runner = run, lookup = defaultLo
     save();
     state.worktreeHead = recordWorktreeHead(main, runId, state.worktree, runner);
     save();
-    await runSetup(state.worktree, x, state.env, { main, secrets, deadline: lock.deadline, groups: state.groups });
+    await runSetup(state.worktree, x, state.env, { main, secrets, deadline: lock.deadline, groups: state.groups, keep: path.join(logsDir(main, runId), "setup") });
     log(`step 4 worktree: ${state.worktree}; setup ${(x.setup ?? []).length} command(s)`);
 
     step = "5 Compose";

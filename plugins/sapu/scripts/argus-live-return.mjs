@@ -306,12 +306,14 @@ const withoutContext = (p) => (isObj(p[0]) && Object.hasOwn(p[0], "context") ? p
  * The path slot `slot` walked in the generations before `below` (every one when omitted; at most 9 exist) in returns
  * directory `dir` → `{journey, path}`: each `<slot>.<generation>.json` holding a path, in generation order, joined
  * (a handoff's partial path and the next generations' steps, the browser sessions staying open between them; only the
- * first generation's `context` stays). `{journey: null, path: []}` when no generation holds one. The one place the
+ * first generation's `context` stays). A generation after a `done` or `aborted` one is a new walk: its path replaces
+ * the join. `{journey: null, path: []}` when no generation holds one. The one place the
  * data lives is the return files: no state of its own.
  */
 export function walkedPath(dir, slot, below = Infinity) {
   let journey = null;
-  const joined = [];
+  let joined = [];
+  let last = null;
   for (let g = 1; g < below && g <= 9; g++) {
     let r = null;
     try {
@@ -321,8 +323,11 @@ export function walkedPath(dir, slot, below = Infinity) {
     }
     // A generation without a path ends the walk known so far: a later one would go on from a page the join never reached.
     if (!isObj(r) || !Array.isArray(r.path) || !r.path.length) break;
+    // Only a handoff's successor goes on from where it stopped; after a done or aborted generation the next one walked anew.
+    if (joined.length && last !== "handoff") [journey, joined] = [null, []];
     if (!joined.length && typeof r.journey === "string") journey = r.journey;
     joined.push(...(joined.length ? withoutContext(r.path) : r.path));
+    last = r.status;
   }
   return { journey, path: joined };
 }

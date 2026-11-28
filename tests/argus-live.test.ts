@@ -5,7 +5,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
-import { basename, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { alive, cleanTemps, committed, example, freePort, git, homeWithCli, liveContract, liveRun, makeShim, now, setLock, tempDir, until } from "./helpers/argus-live";
@@ -873,6 +873,24 @@ describe("argus-live instance — worktree, environment, setup", () => {
     expect(seen.env).toMatchObject({ COMPOSE_PROJECT_NAME: `argus-${id}`, HOME: home });
     expect(seen.env).not.toHaveProperty("ARGUS_TEST_LEAK");
     expect(existsSync(join(wt, "$NOT_EXPANDED"))).toBe(true);
+  }, 30_000);
+
+  it("a failing setup step's output and the files it names under HOME are kept (masked) where down cannot delete them", async () => {
+    const wt = makeWorktree(committed(), runId());
+    const home = tempDir();
+    const keep = join(tempDir(), "logs", "setup");
+    const debug = join(home, ".npm", "_logs", "debug-0.log");
+    mkdirSync(dirname(debug), { recursive: true });
+    writeFileSync(debug, "verbose stack ENOTFOUND registry with s3cr3t-value\n");
+    const step = node(`console.log('npm notice x'); console.error('npm error A complete log of this run can be found in: ' + ${JSON.stringify(debug)}); console.error('see /etc/hosts'); process.exit(196)`);
+    const err = await runSetup(wt, { setup: [step] }, { ...PATH(), HOME: home }, { deadline: later(600), keep, secrets: { T: "s3cr3t-value" } }).catch((e: Error) => e);
+    expect(String(err)).toMatch(new RegExp(`exited 196: .*; output in ${keep.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/setup\\.log, with 1 file\\(s\\) it names$`));
+    expect(readFileSync(join(keep, "setup.log"), "utf8")).toContain("npm error A complete log");
+    expect(readFileSync(join(keep, "debug-0.log"), "utf8")).toBe("verbose stack ENOTFOUND registry with ***\n");
+    expect(readdirSync(keep).sort()).toEqual(["debug-0.log", "setup.log"]); // /etc/hosts is outside HOME and the worktree
+    expect(statSync(join(keep, "setup.log")).mode & 0o777).toBe(0o600);
+    // Without keep, nothing is kept and the message is as before.
+    await expect(setup(wt, [node("console.error('boom'); process.exit(3)")])).rejects.toThrow(/exited 3: boom$/);
   }, 30_000);
 
   it("a failing setup step is reported with its own error, every secret value masked", async () => {
@@ -4087,7 +4105,7 @@ describe("argus-live — up, up --fresh, renew, status and the CLI", () => {
       git(main, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qam", "setup");
       const bad = go(["up"]);
       expect(bad.code).toBe(2);
-      expect(bad.out).toMatch(/^failed: setup \/bin\/sh -c .* \*\*\* exited 3: token \*\*\* \(up step 4 worktree\)$/m);
+      expect(bad.out).toMatch(/^failed: setup \/bin\/sh -c .* \*\*\* exited 3: token \*\*\*; output in \S+\/logs\/setup\/setup\.log \(up step 4 worktree\)$/m);
       expect(balanced(main)).toBe(true);
       expect(go(["bogus"]).code).toBe(2);
       for (const o of outs) expect(o).not.toContain(PW);

@@ -35,7 +35,7 @@ import { mintSlot, readSlotState, writeSlotState } from "../plugins/sapu/scripts
 // @ts-expect-error — plain ESM script without types
 import { makeHome, makeWorktree } from "../plugins/sapu/scripts/argus-live-start.mjs";
 // @ts-expect-error — plain ESM script without types
-import { MEDIA_READ, PASS_OFF, readTasteState, shotName, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DRAIN, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
+import { MEDIA_READ, THEME_READ, PASS_OFF, readTasteState, shotName, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DRAIN, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
 // @ts-expect-error — plain ESM script without types
 import { confirmSink, laneTokens, MEDIA_RULES, tasteConfirm as confirmWithBudget, tasteJudge } from "../plugins/sapu/scripts/argus-live-tastejudge.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -398,7 +398,7 @@ describe("argus-live taste recorder — in Chrome (J1)", () => {
     const shots = join(tempDir(), "shots");
     mkdirSync(shots);
     // The recorder's payload as the session hook makes it, with a directory of its own for the shots.
-    const T = { prev: null, routes: [], census: String(STAND_IN.census), ease: STAND_IN.ease, media: MEDIA_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken: [] as string[], limitMs: 20_000, maxBytes: 400_000, maxText: 150_000 };
+    const T = { prev: null, routes: [], census: String(STAND_IN.census), ease: STAND_IN.ease, media: THEME_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken: [] as string[], limitMs: 20_000, maxBytes: 400_000, maxText: 150_000 };
     return { page, context, shots, T, close: () => context.close() };
   };
 
@@ -419,6 +419,19 @@ describe("argus-live taste recorder — in Chrome (J1)", () => {
       expect(await record(p.page, { url: p.page.url(), aria: "x" }, { ...T, prev: sha(`${p.page.url()}\nx`) })).toEqual({ changed: false });
       expect((await p.page.evaluate(TASTE_DRAIN)).events.map((e: Obj) => e.kind)).toEqual(["input"]);
       // The media are back as they were: light, no preference.
+      expect(await p.page.evaluate(MEDIA_READ)).toEqual({ colorScheme: "light", reducedMotion: "no-preference" });
+    } finally {
+      await p.close();
+    }
+  }, 60_000);
+
+  it("a page that renders dark under light media (a dark :root) is keyed and shot as dark, its media left light", async () => {
+    const p = await open("table");
+    try {
+      await p.page.addStyleTag({ content: ":root { color-scheme: dark; }" });
+      const a = await record(p.page, { url: p.page.url(), aria: "x" }, p.T);
+      expect(a).toMatchObject({ changed: true, route: "/table/:id", theme: "dark" });
+      expect(a.shots).toEqual([expect.objectContaining({ theme: "dark", name: sha("/table/:id|1280|dark").slice(0, 32) })]);
       expect(await p.page.evaluate(MEDIA_READ)).toEqual({ colorScheme: "light", reducedMotion: "no-preference" });
     } finally {
       await p.close();

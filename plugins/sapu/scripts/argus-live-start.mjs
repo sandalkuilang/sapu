@@ -196,14 +196,42 @@ export function refuseLinksIntoMain(worktree, main) {
 }
 
 /**
+ * A failed setup step's evidence kept in `keep` (a directory `down` keeps; null keeps nothing → ""): its output
+ * `text` as `setup.log`, and the regular files of at most 1 MB it names by absolute path under one of `under` (at
+ * most 5: a tool's own debug log under the run's HOME), each by its basename, 0600, every secret value masked
+ * → `; output in <keep>/setup.log[, with <n> file(s) it names]`. A file that cannot be read is skipped.
+ */
+export function keepFailed(text, under, keep, secrets = {}) {
+  if (!keep) return "";
+  fs.mkdirSync(keep, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(keep, "setup.log"), redact(text || "", secrets), { mode: 0o600 });
+  const roots = under.filter((u) => typeof u === "string" && path.isAbsolute(u)).map((u) => path.resolve(u));
+  const named = [...new Set((text || "").match(/\/[^\s'"`|,;:()<>]+/g) ?? [])].filter((p) => roots.some((r) => within(r, path.resolve(p))));
+  let n = 0;
+  for (const p of named.slice(0, 5)) {
+    try {
+      const st = fs.lstatSync(p);
+      if (!st.isFile() || st.size > 1 << 20 || path.basename(p) === "setup.log") continue;
+      fs.writeFileSync(path.join(keep, path.basename(p)), redact(fs.readFileSync(p, "utf8"), secrets), { mode: 0o600 });
+      n++;
+    } catch {
+      // unreadable: setup.log still holds the output
+    }
+  }
+  return `; output in ${path.join(keep, "setup.log")}${n ? `, with ${n} file(s) it names` : ""}`;
+}
+
+/**
  * Runs each `setup` argv in the worktree under `env`, without a shell, each in its own process group
  * (recorded in `groups` as `setup[<i>]` before it is awaited, with its secrets masked, so `down` kills
  * a daemon it leaves behind), its output appended to `log`; each step is bounded by the time left
  * before `deadline` (the lock's, epoch seconds), and a timed-out or failed step's whole group is
  * killed. Then refuses a symlink into <MAIN>. Throws `failed: setup <argv> exited <code>: <its
- * output's last lines>` or `failed: setup <argv> timed out`, every non-empty `secrets` value masked.
+ * output's last lines>` or `failed: setup <argv> timed out`, every non-empty `secrets` value masked; with
+ * `keep` (`up`: the run's logs, which `down` keeps, while it deletes `log`, the worktree and HOME) a failed or
+ * timed-out step's output and the files it names are kept there first (keepFailed) and the message names them.
  */
-export async function runSetup(worktree, config, env, { main = findMain(worktree), runner = runAsync, secrets = {}, deadline, log = `${worktree}.setup.log`, groups = [] } = {}) {
+export async function runSetup(worktree, config, env, { main = findMain(worktree), runner = runAsync, secrets = {}, deadline, log = `${worktree}.setup.log`, keep = null, groups = [] } = {}) {
   msLeft(deadline, "runSetup");
   if (!main) throw new Error(`failed: no main checkout found for ${worktree}`);
   for (const [i, argv] of (config.setup ?? []).entries()) {
@@ -231,7 +259,7 @@ export async function runSetup(worktree, config, env, { main = findMain(worktree
       fs.closeSync(fd);
       if (record && r && r.exited) record.exited = true; // its leader is gone, a daemon it left is not
     }
-    const out = () => tail(redact(readFrom(log, from), secrets));
+    const out = () => `${tail(redact(readFrom(log, from), secrets))}${keepFailed(readFrom(log, from), [env.HOME, worktree], keep, secrets)}`;
     if (r.timedOut) {
       killGroup(pgid);
       throw new Error(`failed: setup ${shown} timed out (the cycle's deadline): ${out()}`);

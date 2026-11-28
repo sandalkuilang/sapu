@@ -128,7 +128,8 @@ const HISTORY = ["lastCycle", "lastHead", "filed"];
 
 /**
  * `prev` (the map as it stands, or null) with the returned map `value` merged in (spec §6 "Refresh", decision
- * 20) → the new map: `head` the commit the map was built at, `roots` replaced, a journey of a known id given
+ * 20) → the new map: `head` the commit the map was built at, `roots` the old and the returned ones (a root under
+ * another dropped: a seed map's narrower roots never drop the journeys outside its scope), a journey of a known id given
  * the returned domain, title, flags, goal and steps (keeping lastCycle, lastHead and filed), a new id
  * appended (`lastCycle: null`), every other journey and `dropped` kept. `seeds` (`[{kind, ref}]`, seedsOf: the
  * source a seed map slot read, spec §19.12) are added to each returned journey's `seeds`, once each; the
@@ -150,7 +151,10 @@ export function mergeMap(prev, value, { head, seeds = [] }) {
     return seeded({ ...j, ...r, ...Object.fromEntries(HISTORY.filter((k) => Object.hasOwn(j, k)).map((k) => [k, j[k]])) });
   });
   for (const j of back.values()) journeys.push(seeded({ ...j, lastCycle: null }));
-  return { ...before, head, roots: value.roots, dropped: before.dropped ?? [], journeys };
+  // A merge never narrows the roots: a seed map's roots cover its scope only, and the kept journeys are checked against them.
+  const all = [...new Set([...(Array.isArray(before.roots) ? before.roots : []), ...(value.roots ?? [])])];
+  const roots = all.filter((r) => !all.some((o) => o !== r && under(r, o)));
+  return { ...before, head, roots, dropped: before.dropped ?? [], journeys };
 }
 
 /**

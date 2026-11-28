@@ -690,6 +690,14 @@ claude plugin list --json
 
 Take the `installPath` of the `sapu@sapu` entry, then compare that folder with `plugins/sapu` in the clone using `diff -rq`.
 
+#### Upgrading from a version before 2.36.5
+
+No contract key changes: start a new session, or run `/reload-plugins` in a running one. What behaves differently in the journey lane:
+- **A seed or partial map no longer shrinks the catalog.** `map-check --merge` keeps the catalog's `roots` and adds the returned ones, instead of replacing them. A map scoped to one area used to drop every journey outside it. If an earlier merge already dropped journeys that way, run a full map once to bring them back.
+- **`taste confirm` replays the walk that was actually made.** An explorer generation joins the one before it only when that one ended in `handoff`. After `done` or `aborted`, the next generation is a new walk, and its path replaces the earlier one.
+- **Screen keys name the theme the page renders.** A page whose root `color-scheme` (or `<meta name="color-scheme">`) names dark only is keyed `…|dark`, even under light media. Pages that name both schemes, or neither, are keyed by the media as before. A `taste.json` accept you keyed `|light` for a page that really renders dark has to be re-keyed `|dark`.
+- **A failed setup step leaves evidence behind.** `up` writes that step's output, plus any file it names under the run's HOME or worktree (npm's debug log, say), to `.argus/live/<run>/logs/setup/`, with secret values masked. `down` keeps that folder, and the failure message names it.
+
 #### Upgrading from a version before 2.36.4
 
 No contract key changes: start a new session, or run `/reload-plugins` in a running one. What to change in your repo, and what behaves differently:

@@ -21,7 +21,7 @@ import { browserHome, logsDir, readRun, recordedSecrets } from "./argus-live-run
 import { writeVerdict } from "./argus-live-scrub.mjs";
 import { CREATED, readSlotState, stillLive } from "./argus-live-slots.mjs";
 import { censusOf } from "./argus-live-taste.mjs";
-import { loadBar, loadTaste, MEDIA_READ, SCREEN_KEY, shotName, TASTE_BUDGET_MS, TASTE_DRAIN, tasteEventFault, tasteOff } from "./argus-live-tastecfg.mjs";
+import { loadBar, loadTaste, SCREEN_KEY, shotName, TASTE_BUDGET_MS, TASTE_DRAIN, tasteEventFault, tasteOff, THEME_READ } from "./argus-live-tastecfg.mjs";
 import { WORLD_EVAL } from "./argus-live-world.mjs";
 
 /** The CLI's answer when the session's browser is gone (0.1.22: "The browser '<name>' is not open, please run open first"). */
@@ -268,7 +268,7 @@ export const MAIN_ROWS = `(() => {
  * the bar's vague terms and the owner's labels; no palette probe, which would type on the explorer's page), the AI
  * probe's `screen` kind (`T.ai`, when the payload names it: what the document's AI-surface recorder counted, read,
  * never acted), then the taste events drained (TASTE_DRAIN). Then the screen: its route template, width and theme
- * (MEDIA_READ); one viewport screenshot per screen key not yet shot this run (its name the
+ * (THEME_READ: the theme the page renders, never the emulated media); one viewport screenshot per screen key not yet shot this run (its name the
  * first 32 hex digits of the key's sha256, written under `T.shots`, its verdict's text read by `T.read` (SHOT_READ, a
  * stage body of `page`), a text past `T.maxText` unread), taken before anything else touches the page; the census
  * (`T.census`, the source of argus-live-taste.mjs censusOf, with `other: false`: the page's own scheme only, its
@@ -512,7 +512,7 @@ export function recorderPayload({ main, runId, slot, slotRec, prev, settleMs }) 
     // The ease probe's screen kind as T2 measures a screen: the bar's vague terms per language, the owner's own labels.
     const terms = (loadBar().rules.find((r) => r.id === "copy.vague") ?? {}).terms ?? {};
     const vague = (taste ?? { copy: { vague: [] } }).copy.vague;
-    return { prev: prev ?? null, routes, world: WORLD_EVAL, census: String(censusOf), ease: EASE_SOURCE, easeArg: { kind: "screen", terms, vague }, ai: AIUX_SOURCE, aiArg: { kind: "screen" }, media: MEDIA_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken, limitMs, ...RECORD_LIMITS };
+    return { prev: prev ?? null, routes, world: WORLD_EVAL, census: String(censusOf), ease: EASE_SOURCE, easeArg: { kind: "screen", terms, vague }, ai: AIUX_SOURCE, aiArg: { kind: "screen" }, media: THEME_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken, limitMs, ...RECORD_LIMITS };
   } catch {
     return null;
   }

@@ -530,6 +530,21 @@ describe("the explorer's return: path and heal (spec §19.4, §19.9)", () => {
     expect(walkedPath(dir, 2)).toEqual({ journey: null, path: [] });
   });
 
+  it("walkedPath joins only after a handoff: a generation after a done or aborted one is a new walk that replaces the join", () => {
+    const dir = tempDir();
+    const put = (g: number, ret: Obj) => writeFileSync(join(dir, `1.${g}.json`), JSON.stringify(ret));
+    const head = PATH().slice(0, 8);
+    const again = [{ context: { viewport: 390 } }, ...PATH()];
+    put(1, { journey: "j1", status: "done", path: head });
+    put(2, { journey: "j1", status: "done", path: again });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: again });
+    expect(walkedPath(dir, 1, 2)).toEqual({ journey: "j1", path: head });
+    put(1, { journey: "j1", status: "aborted", path: head });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: again });
+    put(3, { journey: "j1", status: "done", path: PATH().slice(8) });
+    expect(walkedPath(dir, 1)).toEqual({ journey: "j1", path: PATH().slice(8) });
+  });
+
   it("refuses a path the path mode refuses, naming the step", () => {
     const bad = [...PATH().slice(0, -1), { ...PATH().at(-1), final: "handoff" }];
     expect(validateReturn(ret({ path: bad }), opts).errors).toEqual(["path: step 9: a path has no final: it ends with an expect proving the journey's goal"]);
