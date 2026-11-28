@@ -36,6 +36,7 @@ import { mintSlot, readSlotState, writeSlotState } from "../plugins/sapu/scripts
 import { makeHome, makeWorktree } from "../plugins/sapu/scripts/argus-live-start.mjs";
 // @ts-expect-error — plain ESM script without types
 import { MEDIA_READ, THEME_READ, PASS_OFF, readTasteState, shotName, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DRAIN, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
+import { LOADING_READ } from "../plugins/sapu/scripts/argus-live-ease.mjs";
 // @ts-expect-error — plain ESM script without types
 import { confirmSink, laneTokens, MEDIA_RULES, tasteConfirm as confirmWithBudget, tasteJudge } from "../plugins/sapu/scripts/argus-live-tastejudge.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -360,6 +361,9 @@ const PAGES: Record<string, string> = {
   // A card whose border the stand-in census flags only in dark, a hero whose motion only under reduced motion.
   darkcheck: `<style>@media (prefers-color-scheme: dark){body{background:black;color:white}}</style><main><div class="card">card</div></main><script>window.__standInFlags = () => (matchMedia("(prefers-color-scheme: dark)").matches ? [{ rule: "colour.dark-border", key: "card" }] : []);</script>`,
   reducecheck: `<main><div class="hero">hero</div></main><script>window.__standInFlags = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? [{ rule: "motion.reduced", key: "hero" }] : []);</script>`,
+  // A skeleton that the content replaces after 600 ms, and one that never goes (an endless loader).
+  loading: `<style>@keyframes pulse{50%{opacity:.4}}.sk{width:200px;height:20px;background:#ddd;animation:pulse 1s infinite}</style><main id="m"><div class="sk"></div></main><script>setTimeout(() => { document.getElementById("m").innerHTML = "<h1>Orders</h1>"; }, 600);</script>`,
+  endless: `<main><div class="skeleton-row" style="width:200px;height:20px;background:#ddd"></div><div aria-busy="true">wait</div></main>`,
   table: `<main><table><thead><tr><th>Order</th></tr></thead><tbody>${Array.from({ length: 12 }, (_, i) => `<tr><td>ORD-${i}</td></tr>`).join("")}</tbody></table></main><aside><table>${Array.from({ length: 30 }, () => "<tr><td>x</td></tr>").join("")}</table></aside>`,
 };
 
@@ -398,7 +402,7 @@ describe("argus-live taste recorder — in Chrome (J1)", () => {
     const shots = join(tempDir(), "shots");
     mkdirSync(shots);
     // The recorder's payload as the session hook makes it, with a directory of its own for the shots.
-    const T = { prev: null, routes: [], census: String(STAND_IN.census), ease: STAND_IN.ease, media: THEME_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken: [] as string[], limitMs: 20_000, maxBytes: 400_000, maxText: 150_000 };
+    const T = { prev: null, routes: [], census: String(STAND_IN.census), ease: STAND_IN.ease, loading: LOADING_READ, settleMs: 1_500, media: THEME_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken: [] as string[], limitMs: 20_000, maxBytes: 400_000, maxText: 150_000 };
     return { page, context, shots, T, close: () => context.close() };
   };
 
@@ -422,6 +426,37 @@ describe("argus-live taste recorder — in Chrome (J1)", () => {
       expect(await p.page.evaluate(MEDIA_READ)).toEqual({ colorScheme: "light", reducedMotion: "no-preference" });
     } finally {
       await p.close();
+    }
+  }, 60_000);
+
+  it("a loading screen is waited for before it is read and shot; one that never settles takes no shot and keeps its key free", async () => {
+    const p = await open("loading");
+    try {
+      const t0 = Date.now();
+      const a = await record(p.page, { url: p.page.url(), aria: "x" }, p.T);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(400);
+      expect(a).toMatchObject({ changed: true, unsettled: false, faults: [] });
+      expect(a.shots).toHaveLength(1);
+      expect(await p.page.evaluate(LOADING_READ)).toBe(0);
+      expect(await p.page.textContent("h1")).toBe("Orders");
+    } finally {
+      await p.close();
+    }
+    const q = await open("endless");
+    try {
+      const t0 = Date.now();
+      const b = await record(q.page, { url: q.page.url(), aria: "x" }, q.T);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(1_400);
+      expect(b).toMatchObject({ changed: true, unsettled: true, shots: [] });
+      expect(readdirSync(q.shots)).toEqual([]);
+      expect(await q.page.evaluate(LOADING_READ)).toBe(2); // the skeleton-classed bar and the busy region
+      // Settled later: the same key is shot then.
+      await q.page.evaluate(() => document.querySelectorAll(".skeleton-row, [aria-busy]").forEach((e) => e.remove()));
+      const c = await record(q.page, { url: q.page.url(), aria: "y" }, q.T);
+      expect(c).toMatchObject({ unsettled: false });
+      expect(c.shots).toHaveLength(1);
+    } finally {
+      await q.close();
     }
   }, 60_000);
 
@@ -832,6 +867,16 @@ describe("argus-live taste judge (J2)", () => {
     const r = await t.judge();
     expect(r.lines).toContain("harness: a probe's rules failed 1 times");
     expect(r.lines).toContain("harness: 2 recorded screens of another shape skipped");
+  }, 30_000);
+
+  it("a screen key no visit of which settled is counted (no shot, the Curator cannot judge it); one a later visit settled is not", async () => {
+    const t = judgeRepo();
+    t.put(1, [{ ...t.screen("/a"), unsettled: true }, { ...t.screen("/b"), unsettled: true }, t.screen("/b"), t.screen("/c")]);
+    const r = await t.judge();
+    expect(r.lines).toContain("never settled: 1 screen(s) still showed a loader on every visit: no shot taken, so the Curator cannot judge them");
+    const u = judgeRepo();
+    u.put(1, [u.screen("/a")]);
+    expect((await u.judge()).lines.some((l: string) => l.startsWith("never settled"))).toBe(false);
   }, 30_000);
 
   it("judge output is fenced and masked: page text (a key) never outside the fence; refusals name no page text", async () => {

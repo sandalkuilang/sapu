@@ -10,7 +10,7 @@ import { AIUX_SOURCE } from "./argus-live-aiux.mjs";
 import { openSession, PAGE_INIT, SIGNAL_SCRIPT, TASTE_WORLD, writeInitPayload } from "./argus-live-browser.mjs";
 import { closeSessions, runCli, sessionAlive, sessionName } from "./argus-live-cli.mjs";
 import { loadLive } from "./argus-live-config.mjs";
-import { EASE_SOURCE } from "./argus-live-ease.mjs";
+import { EASE_SOURCE, LOADING_READ } from "./argus-live-ease.mjs";
 import { appendLedger, appendSeen, ledgerEntries, seenIds } from "./argus-live-ledger.mjs";
 import { liveDir } from "./argus-live-lock.mjs";
 import { readJourneys } from "./argus-live-map.mjs";
@@ -264,7 +264,10 @@ export const MAIN_ROWS = `(() => {
  * The recorder, run in the daemon after the observation `o` (the source of `async (page, o, T) => answer`): the same
  * state as the last observation (`T.prev`, the sha256 of its URL and ARIA snapshot, as the loop rule hashes it) →
  * `{changed: false}`, the buffer left as it is, so the next screen of the document gets its events (an action and
- * its change can fall in two observations). Else the ease probe's `screen` kind first (`T.ease` with `T.easeArg`:
+ * its change can fall in two observations). Else a screen still showing a loader (`T.loading`, LOADING_READ) is
+ * polled every 100 ms for at most `T.settleMs` (3 s at most) before anything reads it; one that never settles is
+ * `unsettled: true` and takes no shot, its key left free for a settled visit (the Curator never judges a skeleton).
+ * Then the ease probe's `screen` kind first (`T.ease` with `T.easeArg`:
  * the bar's vague terms and the owner's labels; no palette probe, which would type on the explorer's page), the AI
  * probe's `screen` kind (`T.ai`, when the payload names it: what the document's AI-surface recorder counted, read,
  * never acted), then the taste events drained (TASTE_DRAIN). Then the screen: its route template, width and theme
@@ -287,6 +290,23 @@ export const RECORDER = `async (page, o, T) => {
   const u = new URL(page.url());
   if (u.protocol !== "http:" && u.protocol !== "https:") return { changed: true, skipped: true };
   const faults = [];
+  // A screen still loading (T.loading counts its loaders) is waited for, at most T.settleMs, before anything reads it:
+  // the shot, the census and the probes then see the settled screen, and the skeleton's end lands in this screen's events.
+  let unsettled = false;
+  if (T.loading) {
+    const end = Date.now() + T.settleMs;
+    try {
+      while ((await ev(T.loading)) > 0) {
+        if (Date.now() >= end) {
+          unsettled = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } catch (e) {
+      faults.push("loading");
+    }
+  }
   let ease = null;
   try {
     ease = await ev("(" + T.ease + ")(" + JSON.stringify(T.easeArg) + ")");
@@ -327,7 +347,8 @@ export const RECORDER = `async (page, o, T) => {
     }
     return { theme, name, verdict };
   };
-  const shots = [await shoot(media.colorScheme)];
+  // A screen that never settled is not shot and its key stays free: a later visit, settled, takes its shot.
+  const shots = unsettled ? [] : [await shoot(media.colorScheme)];
   let taste = null;
   try {
     taste = await new Function("return " + T.census)()(page, { other: false, evaluate: ev });
@@ -340,7 +361,7 @@ export const RECORDER = `async (page, o, T) => {
   } catch (e) {
     faults.push("rows");
   }
-  return { changed: true, route, width, theme: media.colorScheme, taste, ease, ai, rows, themed: false, events: drained.events, dropped: drained.dropped, shots: shots.filter(Boolean), faults, ms: Date.now() - t0 };
+  return { changed: true, route, width, theme: media.colorScheme, taste, ease, ai, rows, themed: false, unsettled, events: drained.events, dropped: drained.dropped, shots: shots.filter(Boolean), faults, ms: Date.now() - t0 };
 }`;
 
 /**
@@ -451,6 +472,7 @@ export function keepScreen(main, runId, at, answer) {
       theme: answer.theme,
       rows: Number.isInteger(answer.rows) && answer.rows >= 0 ? answer.rows : 0,
       themed: answer.themed === true,
+      unsettled: answer.unsettled === true,
       taste: pick("taste"),
       ease: pick("ease"),
       ai: pick("ai"),
@@ -512,7 +534,7 @@ export function recorderPayload({ main, runId, slot, slotRec, prev, settleMs }) 
     // The ease probe's screen kind as T2 measures a screen: the bar's vague terms per language, the owner's own labels.
     const terms = (loadBar().rules.find((r) => r.id === "copy.vague") ?? {}).terms ?? {};
     const vague = (taste ?? { copy: { vague: [] } }).copy.vague;
-    return { prev: prev ?? null, routes, world: WORLD_EVAL, census: String(censusOf), ease: EASE_SOURCE, easeArg: { kind: "screen", terms, vague }, ai: AIUX_SOURCE, aiArg: { kind: "screen" }, media: THEME_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken, limitMs, ...RECORD_LIMITS };
+    return { prev: prev ?? null, routes, world: WORLD_EVAL, census: String(censusOf), ease: EASE_SOURCE, easeArg: { kind: "screen", terms, vague }, ai: AIUX_SOURCE, aiArg: { kind: "screen" }, loading: LOADING_READ, settleMs: Math.min(3_000, settleMs), media: THEME_READ, drain: TASTE_DRAIN, rows: MAIN_ROWS, read: SHOT_READ, shots, taken, limitMs, ...RECORD_LIMITS };
   } catch {
     return null;
   }

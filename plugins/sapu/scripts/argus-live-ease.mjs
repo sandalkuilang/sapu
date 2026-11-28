@@ -39,6 +39,25 @@ const LOADER_FNS = String.raw`const SKELETON = /(^|[-_])(skeleton|shimmer)([-_]|
   const looping = (a) => Boolean(a.effect && a.effect.target && !a.effect.pseudoElement && a.playState === "running" && a.effect.getComputedTiming().iterations === Infinity);`;
 
 /**
+ * A page expression → how many loaders the page shows now, by the busy signals the feedback clock reads (EASE_INIT):
+ * a shown `aria-busy="true"` region, an indeterminate progressbar or rotating infinite animation (spinner), a
+ * skeleton (a bare box animated forever or `skeleton`/`shimmer`-classed). A determinate progressbar is progress the
+ * page means to show, not a load, and a disabled control is no loader. 0 once the screen settled.
+ */
+export const LOADING_READ = String.raw`(() => {
+  ${LOADER_FNS}
+  const V = { checkOpacity: true, checkVisibilityCSS: true };
+  const shown = (el) => Boolean(el) && el.nodeType === 1 && el.isConnected && (typeof el.checkVisibility !== "function" || el.checkVisibility(V));
+  const doc = document;
+  let n = 0;
+  for (const el of doc.querySelectorAll('[aria-busy="true"]')) if (shown(el)) n += 1;
+  for (const el of doc.querySelectorAll("[role=progressbar], progress")) if (shown(el) && !(el.tagName === "PROGRESS" ? el.hasAttribute("value") : el.hasAttribute("aria-valuenow"))) n += 1;
+  for (const a of doc.getAnimations ? doc.getAnimations() : []) if (looping(a) && shown(a.effect.target) && (rotates(a) || bare(a.effect.target))) n += 1;
+  for (const el of doc.querySelectorAll('[class*="skeleton" i], [class*="shimmer" i]')) if ([...el.classList].some((k) => SKELETON.test(k)) && shown(el) && bare(el)) n += 1;
+  return n;
+})()`;
+
+/**
  * The feedback clock of the taste recorders' world (argus-live-browser.mjs TASTE_WORLD), once a document after the
  * taste buffer: `input` records (pointerdown with the main button, click, dblclick, submit, keydown of Enter or Space,
  * and typing as `input`, one record per burst), the first rendering change after each (`change`: an added node or text

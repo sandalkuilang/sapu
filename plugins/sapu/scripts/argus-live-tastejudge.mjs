@@ -544,6 +544,10 @@ export async function tasteJudge(main, { run }, { now = Date.now } = {}) {
   else if (lead.leads.length) lines.push(`leads: ${out.filter(led).length} row(s) named by the ${lead.leads.length} lead(s) of ${lead.run}'s Curator come first`);
   if (failed) lines.push(`harness: a probe's rules failed ${failed} times`);
   if (bad) lines.push(`harness: ${bad} recorded screens of another shape skipped`);
+  // A screen key every visit of which still showed a loader after the wait: no shot, so the Curator cannot judge it.
+  const settled = new Set(screens.filter((s) => s.unsettled !== true).map((s) => s.key));
+  const neverSettled = [...new Set(screens.filter((s) => s.unsettled === true && !settled.has(s.key)).map((s) => s.key))];
+  if (neverSettled.length) lines.push(`never settled: ${neverSettled.length} screen(s) still showed a loader on every visit: no shot taken, so the Curator cannot judge them`);
   const secrets = loadLive(main).secrets ?? {};
   if (out.length) lines.push(fence(out.map(rowLine).join("\n"), { secrets }).body);
   if (probes.length) lines.push(`probes: ${probes.map((p) => `${p.ref} ${p.journey}`).join(", ")}: each replays its journey once to measure first what the walk does not (dark parity, reduced motion, a refused form, a failed load)`);
