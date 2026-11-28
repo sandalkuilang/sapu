@@ -9,6 +9,7 @@ import https from "node:https";
 import net from "node:net";
 import path from "node:path";
 import { expand, secretEnv } from "./argus-live-config.mjs";
+import { clean } from "./argus-live-fence.mjs";
 import { portHolder } from "./argus-live-egress.mjs";
 import { acceptsOn, loopbackAliases, normHost, ownerEnvFiles, probeLoopback, readOwner, scopeChecker } from "./argus-live-endpoints.mjs";
 import { runIdOk } from "./argus-live-lock.mjs";
@@ -199,7 +200,8 @@ export function refuseLinksIntoMain(worktree, main) {
  * A failed setup step's evidence kept in `keep` (a directory `down` keeps; null keeps nothing → ""): its output
  * `text` as `setup.log`, and the last 5 regular files of at most 1 MB it names by absolute path whose real path
  * lies under the real path of one of `under` (a tool's own debug log under the run's HOME; a symlink or `..` out of
- * them is not followed), each by its basename (prefixed with its place on a clash), 0600, every secret value masked
+ * them is not followed; a trailing `.` or `]` is punctuation; an env file `.env*` never), each by its basename
+ * (prefixed with its place on a clash), 0600, every secret value masked in any of its forms (fence clean)
  * → `; output in <keep>/setup.log[, with <n> file(s) it names]`. A file that cannot be read is skipped, and a keep
  * that fails returns "": it never hides the step's own error.
  */
@@ -212,21 +214,30 @@ export function keepFailed(text, under, keep, secrets = {}) {
       return null;
     }
   };
+  const small = (p) => {
+    try {
+      const st = fs.statSync(p);
+      return st.isFile() && st.size <= 1 << 20;
+    } catch {
+      return false;
+    }
+  };
   try {
     fs.mkdirSync(keep, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(keep, "setup.log"), redact(text || "", secrets), { mode: 0o600 });
+    fs.writeFileSync(path.join(keep, "setup.log"), clean(text || "", { secrets }), { mode: 0o600 });
     const roots = under.filter((u) => typeof u === "string" && path.isAbsolute(u)).map(real).filter(Boolean);
     const files = [...new Set((text || "").match(/\/[^\s'"`|,;:()<>]+/g) ?? [])]
-      .map(real)
+      .map((p) => real(p.replace(/[.\]]+$/, "")))
       .filter((p) => p && roots.some((r) => within(r, p)))
-      .filter((p, i, all) => all.indexOf(p) === i && fs.statSync(p).isFile() && fs.statSync(p).size <= 1 << 20)
+      // An env file is the run's secrets themselves: never kept, whatever its encoding.
+      .filter((p, i, all) => all.indexOf(p) === i && !/^\.env(\.|$)/.test(path.basename(p)) && small(p))
       .slice(-5);
     const taken = new Set(["setup.log"]);
     let n = 0;
     for (const [i, p] of files.entries()) {
       const name = taken.has(path.basename(p)) ? `${i + 1}-${path.basename(p)}` : path.basename(p);
       try {
-        fs.writeFileSync(path.join(keep, name), redact(fs.readFileSync(p, "utf8"), secrets), { mode: 0o600 });
+        fs.writeFileSync(path.join(keep, name), clean(fs.readFileSync(p, "utf8"), { secrets }), { mode: 0o600 });
         taken.add(name);
         n++;
       } catch {

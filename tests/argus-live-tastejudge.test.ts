@@ -1517,6 +1517,9 @@ describe("argus-live SELECT weighs taste and usability debt (J3)", () => {
     // The owner's accept rows (taste.json) weigh nothing, matched by rule and screen key.
     expect(tasteFactor(state(judged([row("copy.broken", "S2", "queued"), row("scale.spacing", "S2", "queued", "/b|1440|light")])), "j", [{ rule: "copy.broken", key: "/a|1440|light", why: "intended" }])).toBe(1.5);
     expect(tasteFactor(state(judged([row("copy.broken", "S2", "queued")])), "j", [{ rule: "copy.broken", key: "/b|1440|light", why: "another screen" }])).toBe(1.5);
+    // A row and its other-theme twin are one finding: counted once, at the heavier severity; an accept of either covers both.
+    expect(tasteFactor(state(judged([row("copy.broken", "S3", "queued"), row("copy.broken", "S2", "queued", "/a|1440|dark")])), "j")).toBe(1.5);
+    expect(tasteFactor(state(judged([row("copy.broken", "S2", "queued", "/a|1440|dark")])), "j", [{ rule: "copy.broken", key: "/a|1440|light", why: "intended" }])).toBe(1);
     // score multiplies it in; without it the score is as before.
     expect(score({ id: "j", lastCycle: 90 }, { cycle: 100, taste: 1.5 })).toBe(15);
     expect(score({ id: "j", lastCycle: 90 }, { cycle: 100 })).toBe(10);

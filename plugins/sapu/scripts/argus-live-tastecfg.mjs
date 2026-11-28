@@ -476,8 +476,9 @@ export const MEDIA_READ = `(() => ({ colorScheme: matchMedia("(prefers-color-sch
 /**
  * A page expression → `{colorScheme: light|dark}`, the theme the page renders, for a screen key: the root's computed
  * `color-scheme` (`<meta name="color-scheme">` only when that is `normal`, as CSS applies it), dark or light when it
- * names one only, the media's when it names both or neither. A page that picks its theme itself (a stored preference, a dark `:root`) is
- * keyed as it shows, never as the emulated media. Emulation and its restore stay on MEDIA_READ.
+ * names one only, the media's when it names both or neither. A page that declares its own scheme (a dark `:root`,
+ * a stored preference written as `color-scheme`) is keyed as it shows; one that themes by a class alone and declares
+ * no scheme is keyed by the media still (shortcut: no colour sampling; add it if such an app needs its own keys). Emulation and its restore stay on MEDIA_READ.
  */
 export const THEME_READ = `(() => { const m = matchMedia("(prefers-color-scheme: dark)").matches; const root = String(getComputedStyle(document.documentElement).colorScheme || "").toLowerCase(); const meta = String((document.querySelector('meta[name="color-scheme"]') || {}).content || "").toLowerCase(); const s = /dark|light/.test(root) ? root : meta; const dark = /dark/.test(s), light = /light/.test(s); return { colorScheme: dark && (!light || m) ? "dark" : light || !m ? "light" : "dark" }; })()`;
 /**
@@ -549,6 +550,15 @@ export const SCREEN_KEY = /^\/[^\s|]{0,200}\|[1-9][0-9]{2,3}\|(light|dark)$/;
  * An issue's title key and the state's row key (decision 19). The screen key's route comes from the page's URL: in a
  * title only a safe charset passes (letters, digits, `/ . _ - : * { } [ ] |`), anything else becomes `_`.
  */
+/**
+ * A screen key's (or title key's) other-theme twin, null for one that ends in no theme. A screen keyed by the theme it
+ * renders (THEME_READ, 2.36.5) was keyed by the media before: the same finding on the same route and width under
+ * the other theme is one finding to the filing, the state and the owner's rulings, never a second issue.
+ */
+export const themeTwin = (key) => {
+  const m = /\|(light|dark)$/.exec(String(key));
+  return m ? `${String(key).slice(0, m.index)}|${m[1] === "light" ? "dark" : "light"}` : null;
+};
 export const titleKey = (rule, screen) => `taste:${rule}:${String(screen).replace(/[^A-Za-z0-9/._:*{}[\]|-]/g, "_")}`;
 /**
  * The one screenshot a run keeps of screen key `key`: `<run>/taste/shots/<shotName(key)>.png` (0600), its scrub

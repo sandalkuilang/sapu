@@ -3217,7 +3217,10 @@ describe("argus-live submit and intake", () => {
     const t = await submitRun();
     expect((await t.send(t.token, good({ status: "handoff", next: "settle the order" }))).code).toBe(0);
     const next = await handoffSlot(t.main, 1);
+    expect(next.walk).toBe("continue");
     expect((await t.send(next.token, good({ status: "done" }))).out).toEqual(["submitted: slot 1 generation 2 status done"]);
+    // A generation after a done one walks anew: the reply says so, for its charter.
+    expect((await handoffSlot(t.main, 1)).walk).toBe("anew");
     expect(returnsOf(t).sort()).toEqual(["1.1.json", "1.2.json"]);
     const lines = intake(t.main, 1);
     const summaries = lines.filter((l: string) => !l.startsWith("<<<"));

@@ -22,7 +22,7 @@ import { COMMANDS } from "../plugins/sapu/scripts/argus-live-pw.mjs";
 // @ts-expect-error — plain ESM script without types
 import { TASTE_INIT, ruleExpression as tasteRuleExpression } from "../plugins/sapu/scripts/argus-live-taste.mjs";
 // @ts-expect-error — plain ESM script without types
-import { THEME_READ, ARCHETYPES, BAR_FILE, CURATOR_FILE, pruneTaste, TASTE_KEY_MARK, tasteOff, CW_WORDS, explicitMedia, FAMILIES, laneOnly, loadBar, readCuratorFile, SUBSTITUTIONS, tokensPx, validateCurator, loadTaste, MEDIA_READ, readTasteState, RENDER_ATTRIBUTES, ROW_STATES, routeMatches, SCREEN_KEY, STALE_MONTHS, staleBands, WIDTH_BUCKETS, widthBucket, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DEFAULTS, TASTE_DRAIN, TASTE_EVENTS, TASTE_EVENTS_MAX, TASTE_FILE, TASTE_KEYS, TASTE_STATE_FILE, tasteEventFault, titleKey, validateBar, validateTaste, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
+import { THEME_READ, themeTwin, ARCHETYPES, BAR_FILE, CURATOR_FILE, pruneTaste, TASTE_KEY_MARK, tasteOff, CW_WORDS, explicitMedia, FAMILIES, laneOnly, loadBar, readCuratorFile, SUBSTITUTIONS, tokensPx, validateCurator, loadTaste, MEDIA_READ, readTasteState, RENDER_ATTRIBUTES, ROW_STATES, routeMatches, SCREEN_KEY, STALE_MONTHS, staleBands, WIDTH_BUCKETS, widthBucket, TASTE_BUDGET_MS, TASTE_BUFFER, TASTE_DEFAULTS, TASTE_DRAIN, TASTE_EVENTS, TASTE_EVENTS_MAX, TASTE_FILE, TASTE_KEYS, TASTE_STATE_FILE, tasteEventFault, titleKey, validateBar, validateTaste, writeTasteState } from "../plugins/sapu/scripts/argus-live-tastecfg.mjs";
 
 type Obj = Record<string, any>;
 
@@ -471,6 +471,13 @@ describe("the page-side taste buffer, its drain and the media restore (Task 0.1'
   it("counts only the rendering attributes of decision 1, never a data-* attribute", () => {
     expect(RENDER_ATTRIBUTES).toEqual(["class", "style", "hidden", "aria-hidden", "open", "disabled", "aria-expanded", "aria-selected", "aria-busy"]);
     expect(RENDER_ATTRIBUTES.some((a: string) => a.startsWith("data-"))).toBe(false);
+  });
+
+  it("themeTwin: a screen or title key's other-theme twin; null for a key that ends in no theme", () => {
+    expect(themeTwin("/a/:id|1440|light")).toBe("/a/:id|1440|dark");
+    expect(themeTwin("taste:copy.broken:/a|390|dark")).toBe("taste:copy.broken:/a|390|light");
+    expect(themeTwin("taste:copy.broken:/a")).toBeNull();
+    expect(themeTwin("/a|1440|lightish")).toBeNull();
   });
 
   it("keys a screen by the theme the page renders (root color-scheme, meta), the media's only when the page names both or neither", () => {

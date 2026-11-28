@@ -431,6 +431,21 @@ describe("argus-live taste file — what files, and how (decision 19)", () => {
     expect(gh.created()[0].body).toContain("Earlier: `https://github.com/o/r/issues/6` was closed as completed; measured again since.");
   });
 
+  it("a row keyed by the theme the page renders matches its other-theme twin's issue and ruling: no second issue", async () => {
+    const t = cycle();
+    const dark = ORDER.replace(/\|light$/, "|dark");
+    judged(t, [row(1, { rule: "copy.broken", class: "implicit", screen: dark, measured: 1, expected: 0, witnesses: [] }), row(2, { rule: "states.recovery", class: "implicit", screen: dark, measured: 1, expected: 0, witnesses: [] })]);
+    const gh = fakeGh([
+      { number: 5, title: `${tk("copy.broken", ORDER)} — broken_tokens 1 → 0`, url: "https://github.com/o/r/issues/5", state: "CLOSED", stateReason: "NOT_PLANNED" },
+      { number: 9, title: `${tk("states.recovery", ORDER)} — fields_lost 1 → 0`, url: "https://github.com/o/r/issues/9", state: "OPEN", stateReason: null },
+    ]);
+    const r = await file(t, gh);
+    expect(gh.created()).toEqual([]);
+    expect(rowsOf(t)[tk("copy.broken", dark)]).toMatchObject({ state: "closed", issue: "https://github.com/o/r/issues/5" });
+    expect(rowsOf(t)[tk("states.recovery", dark)]).toMatchObject({ state: "open", issue: "https://github.com/o/r/issues/9" });
+    expect(r.lines.some((l: string) => l.startsWith("filed:"))).toBe(false);
+  });
+
   it("everything goes through scrub: a secret in a row stops the filing before gh files anything", async () => {
     const t = cycle();
     judged(t, [row(1, { rule: "copy.broken", class: "implicit", key: `td ${t.s.cookie}`, measured: 1, expected: 0, witnesses: [] })]);

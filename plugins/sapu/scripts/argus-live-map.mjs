@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CREATED, loadLive, ROLE_NAME } from "./argus-live-config.mjs";
 import { run, tempBeside } from "./argus-live-proc.mjs";
-import { loadTaste, readTasteState, TASTE_FILE, tasteOff } from "./argus-live-tastecfg.mjs";
+import { loadTaste, readTasteState, TASTE_FILE, tasteOff, themeTwin } from "./argus-live-tastecfg.mjs";
 
 export const JOURNEYS_FILE = ".argus/journeys.json";
 const NOT_A_MAP = `refused: ${JOURNEYS_FILE} is not a journey map`;
@@ -152,7 +152,7 @@ export function mergeMap(prev, value, { head, seeds = [] }) {
   });
   for (const j of back.values()) journeys.push(seeded({ ...j, lastCycle: null }));
   // A merge never narrows the roots: a seed map's roots cover its scope only, and the kept journeys are checked against them.
-  const all = [...new Set([...(Array.isArray(before.roots) ? before.roots : []), ...(value.roots ?? [])].map((r) => String(r).replace(/\/+$/, "")).filter(Boolean))];
+  const all = [...new Set([...(Array.isArray(before.roots) ? before.roots : []), ...(value.roots ?? [])].map((r) => String(r).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "")).filter(Boolean))];
   const roots = all.filter((r) => !all.some((o) => o !== r && under(r, o)));
   return { ...before, head, roots, dropped: before.dropped ?? [], journeys };
 }
@@ -390,8 +390,14 @@ export function tasteFactor(state, id, accept = []) {
   if (!j || j.judged === null) return 1.5;
   let debt = 0;
   let polish = 0;
+  // A row and its other-theme twin (themeTwin) are one finding: its debt counts once, at the heavier severity.
+  const one = new Map();
   for (const r of Object.values(j.rows)) {
-    if (r.state !== "queued" || accept.some((a) => a.rule === r.rule && a.key === r.screen)) continue;
+    if (r.state !== "queued" || accept.some((a) => a.rule === r.rule && (a.key === r.screen || a.key === themeTwin(r.screen)))) continue;
+    const k = `${r.rule} ${String(r.screen).replace(/\|(light|dark)$/, "")}`;
+    if (!one.has(k) || (DEBT[r.severity] ?? 0) > (DEBT[one.get(k).severity] ?? 0)) one.set(k, r);
+  }
+  for (const r of one.values()) {
     if (r.severity === "S4") polish += DEBT.S4;
     else debt += DEBT[r.severity] ?? 0;
   }

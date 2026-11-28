@@ -23,7 +23,7 @@ import { lastRun, liveDir, RUN_ID } from "./argus-live-lock.mjs";
 import { run as spawnRun, tempBeside } from "./argus-live-proc.mjs";
 import { NO_MAJORITY } from "./argus-live-ease.mjs";
 import { defang, filedFile, redactIds, scrub, scrubRun, scrubSecrets } from "./argus-live-scrub.mjs";
-import { CURATOR_FILE, FAMILIES, PASS_OFF, tasteOff, tasteSeverity, validateCurator, loadBar, loadTaste, readCuratorFile, readTasteState, RULE_CLASSES, SCREEN_KEY, shotName, TASTE_FILE, TASTE_STATE_FILE, titleKey, validateTaste, writeTasteState } from "./argus-live-tastecfg.mjs";
+import { CURATOR_FILE, FAMILIES, PASS_OFF, tasteOff, tasteSeverity, validateCurator, loadBar, loadTaste, readCuratorFile, readTasteState, RULE_CLASSES, SCREEN_KEY, shotName, TASTE_FILE, TASTE_STATE_FILE, themeTwin, titleKey, validateTaste, writeTasteState } from "./argus-live-tastecfg.mjs";
 import { loadContract, needsOwnerLabel, resolvePolicy } from "./sapu-contract.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -231,13 +231,13 @@ const polishBody = (items, { runId, judge }) =>
     "",
   ].join("\n");
 
-/** The issue gh lists for `g`: the state's by URL, else the first whose title holds the key (as given, or as scrub writes it). */
+/** The issue gh lists for `g`: the state's by URL, else the first whose title holds the key, its theme twin or its route's (as given, or as scrub writes it). */
 function issueFor(g, issues, seen) {
   const urls = new Set(g.prior.map((p) => p.issue).filter(Boolean));
   const byUrl = issues.filter((i) => urls.has(i.url));
   if (byUrl.length) return byUrl.find((i) => i.state === "OPEN") ?? byUrl[0];
   // The screen's own key, and its route's (a row of the rule filed for several viewports of the route at once).
-  const keys = [g.key, titleKey(g.rule.id, routeOf(g.screen))].flatMap((k) => [k, defang(redactIds(k, seen).text).text]);
+  const keys = [g.key, themeTwin(g.key), titleKey(g.rule.id, routeOf(g.screen))].filter(Boolean).flatMap((k) => [k, defang(redactIds(k, seen).text).text]);
   const named = issues.filter((i) => keys.some((k) => i.title === k || i.title.startsWith(`${k} `)));
   return named.find((i) => i.state === "OPEN") ?? named.find((i) => i.stateReason === "NOT_PLANNED" || i.stateReason === "DUPLICATE") ?? named[0] ?? null;
 }
@@ -276,7 +276,7 @@ export async function tasteFile(main, { run, cap }, { env = process.env, gh = "g
   const rules = new Map(bar.rules.map((r) => [r.id, r]));
   const klm = rules.get("efficiency.klm");
   const costS = klm && num(klm.threshold.plus_s) ? klm.threshold.plus_s : COST_S;
-  const accepted = new Set(taste.accept.map((a) => titleKey(a.rule, a.key)));
+  const accepted = new Set(taste.accept.flatMap((a) => [titleKey(a.rule, a.key), themeTwin(titleKey(a.rule, a.key))]).filter(Boolean));
   const lines = [`taste file: run ${runId}, taste-bar ${judge.bar}, cap ${capN}`];
   const held = new Map();
 
@@ -311,7 +311,8 @@ export async function tasteFile(main, { run, cap }, { env = process.env, gh = "g
 
   // The state's rows of each group, and the owner's acceptances.
   let changed = false;
-  const prior = (g) => [...g.journeys].map((j) => state.journeys[j]?.rows?.[g.key]).filter(Boolean);
+  // A row of the other theme on the same route and width is the same finding (themeTwin): its issue and ruling carry over.
+  const prior = (g) => [...g.journeys].flatMap((j) => [state.journeys[j]?.rows?.[g.key], state.journeys[j]?.rows?.[themeTwin(g.key)]]).filter(Boolean);
   const put = (g, st, issue) => {
     for (const j of g.journeys) {
       const entry = (state.journeys[j] ??= { judged: runId, best: null, rows: {} });

@@ -909,6 +909,16 @@ describe("argus-live instance — worktree, environment, setup", () => {
     expect(readdirSync(keep).sort()).toEqual(["3-index.js", "4-install.js", "debug-0.log", "index.js", "install.js", "setup.log"]);
     expect(readFileSync(join(keep, "debug-0.log"), "utf8")).toBe("the real cause");
     expect(readdirSync(keep).map((f) => readFileSync(join(keep, f), "utf8")).join("")).not.toContain("TOP-SECRET-OUTSIDE");
+    // A path ending a sentence is still the file; an env file is never kept; a secret is masked in its encoded forms too.
+    const wt2 = tempDir();
+    writeFileSync(join(wt2, ".env"), "DB_PASSWORD=p@ss-w0rd-123");
+    writeFileSync(join(home, "npm.log"), `url postgres://u:${encodeURIComponent("p@ss-w0rd-123")}@db/x and ${Buffer.from("p@ss-w0rd-123").toString("base64")}`);
+    const keep2 = join(tempDir(), "setup");
+    expect(keepFailed(`see ${join(home, "npm.log")}. and ${join(wt2, ".env")}`, [home, wt2], keep2, { DB_PASSWORD: "p@ss-w0rd-123" })).toBe(`; output in ${join(keep2, "setup.log")}, with 1 file(s) it names`);
+    expect(readdirSync(keep2).sort()).toEqual(["npm.log", "setup.log"]);
+    const kept = readFileSync(join(keep2, "npm.log"), "utf8");
+    expect(kept).not.toContain(encodeURIComponent("p@ss-w0rd-123"));
+    expect(kept).not.toContain(Buffer.from("p@ss-w0rd-123").toString("base64"));
     // A keep that cannot be written never hides the step's own error.
     expect(keepFailed(text, [home], join(home, "debug-0.log", "under-a-file"), {})).toBe("");
     expect(keepFailed(text, [home], null, {})).toBe("");

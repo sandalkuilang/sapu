@@ -92,7 +92,7 @@ function readScreens(main, runId) {
 
 /**
  * Each journey's explorer path in run `runId` (`<run>/returns/<slot>.<generation>.json`) → Map(id → list): the path the
- * lowest slot walked, every generation's joined in order (walkedPath): a handoff's partial path, then the steps the
+ * lowest slot walked, its generations joined as walkedPath joins them (a re-walk after done or aborted replaces): a handoff's partial path, then the steps the
  * next generations added, so a journey that ended in a handoff still replays what it walked.
  */
 function explorerPaths(main, runId) {
