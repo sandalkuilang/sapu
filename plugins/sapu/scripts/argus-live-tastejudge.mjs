@@ -324,7 +324,9 @@ export async function tasteJudge(main, { run }, { now = Date.now } = {}) {
   const rules = new Map(bar.rules.map((r) => [r.id, r]));
   const off = new Set(cfg.off);
   const scale = { ...cfg, tokens: laneTokens(main) };
-  const { screens, bad } = readScreens(main, runId);
+  const { screens: recorded, bad } = readScreens(main, runId);
+  // A visit that never settled measured a loader, not the screen: no rule judges it, the brief never shows it.
+  const screens = recorded.filter((s) => s.unsettled !== true);
   const arch = new Map(screens.map((s) => [s.key, archetypeOf(s, cfg)]));
   let failed = 0;
   let info = 0;
@@ -545,8 +547,8 @@ export async function tasteJudge(main, { run }, { now = Date.now } = {}) {
   if (failed) lines.push(`harness: a probe's rules failed ${failed} times`);
   if (bad) lines.push(`harness: ${bad} recorded screens of another shape skipped`);
   // A screen key every visit of which still showed a loader after the wait: no shot, so the Curator cannot judge it.
-  const settled = new Set(screens.filter((s) => s.unsettled !== true).map((s) => s.key));
-  const neverSettled = [...new Set(screens.filter((s) => s.unsettled === true && !settled.has(s.key)).map((s) => s.key))];
+  const settled = new Set(screens.map((s) => s.key));
+  const neverSettled = [...new Set(recorded.filter((s) => s.unsettled === true && !settled.has(s.key)).map((s) => s.key))];
   if (neverSettled.length) lines.push(`never settled: ${neverSettled.length} screen(s) still showed a loader on every visit: no shot taken, so the Curator cannot judge them`);
   const secrets = loadLive(main).secrets ?? {};
   if (out.length) lines.push(fence(out.map(rowLine).join("\n"), { secrets }).body);
@@ -635,7 +637,7 @@ export async function tasteConfirm(main, ref, { once = runOnce, now = Date.now }
   const journey = row ? row.journey : probe.journey;
   const cfg = { ...(loadTaste(main).taste ?? {}), tokens: laneTokens(main) };
   // What the replay measures first: a probe's, or a screen group's on its prefix (never an armed, driven or efficiency row's).
-  const plan = !row || groupable(rule) ? probePlan({ journey, at: row ? row.screen : probe.at, records: readScreens(main, runId).screens, judge, cfg }) : null;
+  const plan = !row || groupable(rule) ? probePlan({ journey, at: row ? row.screen : probe.at, records: readScreens(main, runId).screens.filter((s) => s.unsettled !== true), judge, cfg }) : null;
   if (probe && !plan) return { code: 0, lines: [`taste confirm ${ref}: nothing to measure first (each recorded screen of ${journey} was measured) ${budgetNote(main, runId, now() - t0)}`], masked: false };
   const state = readTasteState(main);
   let confirmed = null;

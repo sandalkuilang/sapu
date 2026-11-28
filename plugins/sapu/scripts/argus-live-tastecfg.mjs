@@ -547,18 +547,20 @@ export const ROW_STATES = Object.freeze(["queued", "open", "closed", "accepted"]
 /** A screen key (decision 17): `<route template>|<viewport width>|<light|dark>`. */
 export const SCREEN_KEY = /^\/[^\s|]{0,200}\|[1-9][0-9]{2,3}\|(light|dark)$/;
 /**
- * An issue's title key and the state's row key (decision 19). The screen key's route comes from the page's URL: in a
- * title only a safe charset passes (letters, digits, `/ . _ - : * { } [ ] |`), anything else becomes `_`.
- */
-/**
  * A screen key's (or title key's) other-theme twin, null for one that ends in no theme. A screen keyed by the theme it
  * renders (THEME_READ, 2.36.5) was keyed by the media before: the same finding on the same route and width under
- * the other theme is one finding to the filing, the state and the owner's rulings, never a second issue.
+ * the other theme is one finding to the filing, the state and the owner's rulings, never a second issue. A colour
+ * rule (`rule`, when given) has no twin: its finding is that theme's own (dark contrast is not light contrast).
  */
-export const themeTwin = (key) => {
+export const themeTwin = (key, rule = null) => {
+  if (typeof rule === "string" && rule.startsWith("colour.")) return null;
   const m = /\|(light|dark)$/.exec(String(key));
   return m ? `${String(key).slice(0, m.index)}|${m[1] === "light" ? "dark" : "light"}` : null;
 };
+/**
+ * An issue's title key and the state's row key (decision 19). The screen key's route comes from the page's URL: in a
+ * title only a safe charset passes (letters, digits, `/ . _ - : * { } [ ] |`), anything else becomes `_`.
+ */
 export const titleKey = (rule, screen) => `taste:${rule}:${String(screen).replace(/[^A-Za-z0-9/._:*{}[\]|-]/g, "_")}`;
 /**
  * The one screenshot a run keeps of screen key `key`: `<run>/taste/shots/<shotName(key)>.png` (0600), its scrub

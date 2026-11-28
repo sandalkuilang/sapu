@@ -362,7 +362,14 @@ const PAGES: Record<string, string> = {
   darkcheck: `<style>@media (prefers-color-scheme: dark){body{background:black;color:white}}</style><main><div class="card">card</div></main><script>window.__standInFlags = () => (matchMedia("(prefers-color-scheme: dark)").matches ? [{ rule: "colour.dark-border", key: "card" }] : []);</script>`,
   reducecheck: `<main><div class="hero">hero</div></main><script>window.__standInFlags = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? [{ rule: "motion.reduced", key: "hero" }] : []);</script>`,
   // A skeleton that the content replaces after 600 ms, and one that never goes (an endless loader).
-  loading: `<style>@keyframes pulse{50%{opacity:.4}}.sk{width:200px;height:20px;background:#ddd;animation:pulse 1s infinite}</style><main id="m"><div class="sk"></div></main><script>setTimeout(() => { document.getElementById("m").innerHTML = "<h1>Orders</h1>"; }, 600);</script>`,
+  loading: `<style>@keyframes pulse{50%{opacity:.4}}.animate-pulse{width:200px;height:20px;background:#ddd;animation:pulse 1s infinite}</style><main id="m"><div class="animate-pulse"></div></main><script>setTimeout(() => { document.getElementById("m").innerHTML = "<h1>Orders</h1>"; }, 600);</script>`,
+  // A settled page's decorations: none is a loader (one lone animated blob, a pulsing svg, a Ken Burns hero, a big
+  // slowly turning logo, a stepper progressbar with aria-valuetext, a skeleton row below the fold).
+  decor: `<style>@keyframes pulse{50%{opacity:.4}}@keyframes kb{to{transform:scale(1.1)}}@keyframes spin{to{transform:rotate(360deg)}}.blob{width:120px;height:120px;background:#9cf;animation:pulse 3s infinite}.hero{width:600px;height:200px;background:linear-gradient(#ccc,#eee);animation:kb 20s infinite}.logo{width:200px;height:200px;background:#fc9;animation:spin 30s linear infinite}</style><main><h1>Dashboard</h1><div class="blob"></div><svg width="24" height="24" style="animation:pulse 2s infinite"><circle cx="12" cy="12" r="10"/></svg><div class="hero"></div><div class="logo"></div><div role="progressbar" aria-valuetext="Step 2 of 4">Step 2 of 4</div><div style="height:3000px"></div><div class="skeleton-row" style="width:200px;height:20px;background:#ddd"></div></main>`,
+  // Two bare boxes pulsing forever are a list's skeleton rows; a small spinner is a spinner.
+  rows: `<style>@keyframes pulse{50%{opacity:.4}}@keyframes spin{to{transform:rotate(360deg)}}.r{width:300px;height:16px;background:#ddd;animation:pulse 1s infinite;margin:4px}.s{width:20px;height:20px;border:2px solid #333;animation:spin 1s linear infinite}</style><main><div class="r"></div><div class="r"></div><div class="s"></div></main>`,
+  // A page that shows a loader, then goes elsewhere while it loads.
+  redirect: `<main><div aria-busy="true">wait</div></main><script>setTimeout(() => { history.replaceState(null, "", "/redirect/42/done"); document.querySelector("main").innerHTML = "<h1>Done</h1>"; }, 500);</script>`,
   endless: `<main><div class="skeleton-row" style="width:200px;height:20px;background:#ddd"></div><div aria-busy="true">wait</div></main>`,
   table: `<main><table><thead><tr><th>Order</th></tr></thead><tbody>${Array.from({ length: 12 }, (_, i) => `<tr><td>ORD-${i}</td></tr>`).join("")}</tbody></table></main><aside><table>${Array.from({ length: 30 }, () => "<tr><td>x</td></tr>").join("")}</table></aside>`,
 };
@@ -426,6 +433,46 @@ describe("argus-live taste recorder — in Chrome (J1)", () => {
       expect(await p.page.evaluate(MEDIA_READ)).toEqual({ colorScheme: "light", reducedMotion: "no-preference" });
     } finally {
       await p.close();
+    }
+  }, 60_000);
+
+  it("LOADING_READ: a settled page's decorations are no loader; skeleton rows and a small spinner are", async () => {
+    const p = await open("decor");
+    try {
+      expect(await p.page.evaluate(LOADING_READ)).toBe(0);
+    } finally {
+      await p.close();
+    }
+    const q = await open("rows");
+    try {
+      expect(await q.page.evaluate(LOADING_READ)).toBe(3);
+    } finally {
+      await q.close();
+    }
+  }, 60_000);
+
+  it("a page that goes elsewhere while it loads is skipped (the next observation is that screen); a path is waited for once a document", async () => {
+    const p = await open("redirect");
+    try {
+      const a = await record(p.page, { url: p.page.url(), aria: "x" }, p.T);
+      expect(a).toMatchObject({ changed: true, skipped: true, moved: true });
+      expect(a.waited).toBeGreaterThanOrEqual(400);
+      expect(readdirSync(p.shots)).toEqual([]);
+    } finally {
+      await p.close();
+    }
+    const q = await open("endless");
+    try {
+      const first = await record(q.page, { url: q.page.url(), aria: "x" }, q.T);
+      expect(first).toMatchObject({ unsettled: true });
+      expect(first.waited).toBeGreaterThanOrEqual(1_400);
+      // The same path again in this document: read once, never waited for again.
+      const t0 = Date.now();
+      const again = await record(q.page, { url: q.page.url(), aria: "z" }, q.T);
+      expect(again).toMatchObject({ unsettled: true, shots: [] });
+      expect(Date.now() - t0).toBeLessThan(1_400);
+    } finally {
+      await q.close();
     }
   }, 60_000);
 
@@ -877,6 +924,11 @@ describe("argus-live taste judge (J2)", () => {
     const u = judgeRepo();
     u.put(1, [u.screen("/a")]);
     expect((await u.judge()).lines.some((l: string) => l.startsWith("never settled"))).toBe(false);
+    // A visit that never settled measured a loader: no rule judges it.
+    const w = judgeRepo();
+    w.put(1, [{ ...w.screen("/a", [{ rule: "copy.broken", key: "td", measured: 1 }]), unsettled: true }]);
+    await w.judge();
+    expect(w.file().rows).toEqual([]);
   }, 30_000);
 
   it("judge output is fenced and masked: page text (a key) never outside the fence; refusals name no page text", async () => {

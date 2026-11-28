@@ -184,8 +184,10 @@ export function visitJourney(map, id, { cycle, head, filed = [] }) {
 
 /** `p` is the root `r` or lies under it (both repo-relative). */
 const under = (p, r) => {
-  const root = r.replace(/\/+$/, "");
-  return root !== "" && (p === root || p.startsWith(`${root}/`));
+  // Both sides as one spelling: `./apps/web/` and `apps/web` are one root, `./apps/web/x.ts` a file under it.
+  const norm = (x) => String(x).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+  const [file, root] = [norm(p), norm(r)];
+  return root !== "" && (file === root || file.startsWith(`${root}/`));
 };
 
 /** A route's last path segment that is not a parameter (`:id`, `[id]`, `{id}`, `*`), lower case; null for `/`. */
@@ -393,8 +395,8 @@ export function tasteFactor(state, id, accept = []) {
   // A row and its other-theme twin (themeTwin) are one finding: its debt counts once, at the heavier severity.
   const one = new Map();
   for (const r of Object.values(j.rows)) {
-    if (r.state !== "queued" || accept.some((a) => a.rule === r.rule && (a.key === r.screen || a.key === themeTwin(r.screen)))) continue;
-    const k = `${r.rule} ${String(r.screen).replace(/\|(light|dark)$/, "")}`;
+    if (r.state !== "queued" || accept.some((a) => a.rule === r.rule && (a.key === r.screen || a.key === themeTwin(r.screen, r.rule)))) continue;
+    const k = themeTwin(r.screen, r.rule) === null ? `${r.rule} ${r.screen}` : `${r.rule} ${String(r.screen).replace(/\|(light|dark)$/, "")}`;
     if (!one.has(k) || (DEBT[r.severity] ?? 0) > (DEBT[one.get(k).severity] ?? 0)) one.set(k, r);
   }
   for (const r of one.values()) {

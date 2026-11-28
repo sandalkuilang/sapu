@@ -889,6 +889,10 @@ describe("argus-live instance — worktree, environment, setup", () => {
     expect(readFileSync(join(keep, "debug-0.log"), "utf8")).toBe("verbose stack ENOTFOUND registry with ***\n");
     expect(readdirSync(keep).sort()).toEqual(["debug-0.log", "setup.log"]); // /etc/hosts is outside HOME and the worktree
     expect(statSync(join(keep, "setup.log")).mode & 0o777).toBe(0o600);
+    // The printed message masks a secret's encoded forms too: the orchestrator reads it.
+    const enc = node(`console.error('connect postgres://u:' + encodeURIComponent('p@ss-w0rd-123') + '@db/x ' + Buffer.from('p@ss-w0rd-123').toString('base64')); process.exit(2)`);
+    const msg = String(await setup(wt, [enc], { secrets: { DB: "p@ss-w0rd-123" } }).catch((e: Error) => e));
+    expect(msg).toContain("postgres://u:***@db/x ***");
     // Without keep, nothing is kept and the message is as before.
     await expect(setup(wt, [node("console.error('boom'); process.exit(3)")])).rejects.toThrow(/exited 3: boom$/);
   }, 30_000);
@@ -919,6 +923,11 @@ describe("argus-live instance — worktree, environment, setup", () => {
     const kept = readFileSync(join(keep2, "npm.log"), "utf8");
     expect(kept).not.toContain(encodeURIComponent("p@ss-w0rd-123"));
     expect(kept).not.toContain(Buffer.from("p@ss-w0rd-123").toString("base64"));
+    // Files that hold secrets by their kind are never kept.
+    for (const f of [".npmrc", ".envrc", "credentials.json", "prod.env", "id_ed25519", "tls.key"]) writeFileSync(join(home, f), "UNDECLARED-TOKEN");
+    const keep3 = join(tempDir(), "setup");
+    expect(keepFailed([".npmrc", ".envrc", "credentials.json", "prod.env", "id_ed25519", "tls.key"].map((f) => join(home, f)).join(" "), [home], keep3, {})).toBe(`; output in ${join(keep3, "setup.log")}`);
+    expect(readdirSync(keep3)).toEqual(["setup.log"]);
     // A keep that cannot be written never hides the step's own error.
     expect(keepFailed(text, [home], join(home, "debug-0.log", "under-a-file"), {})).toBe("");
     expect(keepFailed(text, [home], null, {})).toBe("");

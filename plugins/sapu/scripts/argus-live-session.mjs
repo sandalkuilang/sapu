@@ -290,12 +290,16 @@ export const RECORDER = `async (page, o, T) => {
   const u = new URL(page.url());
   if (u.protocol !== "http:" && u.protocol !== "https:") return { changed: true, skipped: true };
   const faults = [];
-  // A screen still loading (T.loading counts its loaders) is waited for, at most T.settleMs, before anything reads it:
-  // the shot, the census and the probes then see the settled screen, and the skeleton's end lands in this screen's events.
+  // A screen still loading (T.loading counts its loaders) is waited for, at most T.settleMs and once per path in a
+  // document (a decoration taken for a loader costs one wait, never one per action), before anything reads it: the
+  // shot, the census and the probes see the settled screen, the skeleton's end lands in this screen's events.
   let unsettled = false;
+  let waited = 0;
   if (T.loading) {
-    const end = Date.now() + T.settleMs;
     try {
+      const first = await ev("(() => { const d = document, k = location.pathname; const s = d.__argusSettled || (d.__argusSettled = Object.create(null)); const was = s[k] === 1; s[k] = 1; return !was; })()");
+      const w0 = Date.now();
+      const end = w0 + (first ? T.settleMs : 0);
       while ((await ev(T.loading)) > 0) {
         if (Date.now() >= end) {
           unsettled = true;
@@ -303,9 +307,13 @@ export const RECORDER = `async (page, o, T) => {
         }
         await new Promise((r) => setTimeout(r, 100));
       }
+      waited = Date.now() - w0;
     } catch (e) {
       faults.push("loading");
     }
+    // A page that went elsewhere while it loaded is that next screen's: the next observation records it.
+    const now = new URL(page.url());
+    if (now.pathname !== u.pathname || now.origin !== u.origin) return { changed: true, skipped: true, moved: true, waited };
   }
   let ease = null;
   try {
@@ -361,7 +369,7 @@ export const RECORDER = `async (page, o, T) => {
   } catch (e) {
     faults.push("rows");
   }
-  return { changed: true, route, width, theme: media.colorScheme, taste, ease, ai, rows, themed: false, unsettled, events: drained.events, dropped: drained.dropped, shots: shots.filter(Boolean), faults, ms: Date.now() - t0 };
+  return { changed: true, route, width, theme: media.colorScheme, taste, ease, ai, rows, themed: false, unsettled, waited, events: drained.events, dropped: drained.dropped, shots: shots.filter(Boolean), faults, ms: Date.now() - t0 };
 }`;
 
 /**
@@ -479,9 +487,10 @@ export function keepScreen(main, runId, at, answer) {
       events,
       dropped,
       shots,
-      faults: (Array.isArray(answer.faults) ? answer.faults : []).filter((f) => ["census", "ease", "ai", "rows", "shot"].includes(f)),
+      faults: (Array.isArray(answer.faults) ? answer.faults : []).filter((f) => ["census", "ease", "ai", "rows", "shot", "loading"].includes(f)),
     });
-    spendTaste(main, runId, "record", answer.ms);
+    // The wait for a loading screen is the page's time, not the pass's.
+    spendTaste(main, runId, "record", Math.max(0, answer.ms - (Number.isFinite(answer.waited) ? answer.waited : 0)));
   } catch {
     harness("write failed");
   }
@@ -677,7 +686,8 @@ export function sessionDriver({ main, runId, slot, account, rec, live, envSecret
       delete o.taste;
     }
     if (o && typeof o === "object") {
-      d.state.lastState = sha256(`${o.url ?? ""}\n${o.aria ?? ""}`);
+      // A screen not yet settled (or gone elsewhere while it loaded) keeps no state: the same state again is recorded again.
+      d.state.lastState = screen && (screen.unsettled === true || screen.moved === true) ? null : sha256(`${o.url ?? ""}\n${o.aria ?? ""}`);
       keepDrain(main, runId, name, o.secrets, capBytes);
       d.state.drained = true;
       // Recorded once the drain is kept: a shot's verdict reads the ledger that drain fed.

@@ -1831,7 +1831,7 @@ describe("argus-live slots and tokens", () => {
     expect(readSlotState(dir)).toEqual({ calls: 0, loops: {}, sessions: { "buyer.1": { signedIn: true } }, blockedOffset: 10, proxyBlocked: ["http://a:1"], blockedReported: ["http://a:1"], created: { "buyer.1": { user: "u", password: "p" } } });
     const three = await handoffSlot(r.main, 1);
     expect(three.generation).toBe(3);
-    await expect(handoffSlot(r.main, 1)).rejects.toThrow("refused: slot 1 already had two handoffs");
+    await expect(handoffSlot(r.main, 1)).rejects.toThrow("refused: slot 1 already ran three generations (two handoffs or re-walks)");
     expect(readRun(r.main).slots["1"].retired).toEqual([sha(one.token), sha(two.token)]);
     await expect(handoffSlot(r.main, 2)).rejects.toThrow("refused: slot 2 was never minted");
   }, 30_000);

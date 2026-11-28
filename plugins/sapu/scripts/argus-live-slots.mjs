@@ -334,7 +334,7 @@ function allocationKeysQuiet(accounts, live) {
  * sessions stay open. `walk` says what the next explorer does (charter it so): `continue` where the last stopped
  * when its return was a handoff (or it returned nothing), `anew` when it was done or aborted: a fresh walk whose
  * path starts at a `goto` and uses no value an earlier generation saved (walkedPath, submit). Refused past
- * generation 3 (`refused: slot <n> already had two handoffs`) and for a slot never minted.
+ * generation 3 (`refused: slot <n> already ran three generations (two handoffs or re-walks)`) and for a slot never minted.
  */
 export async function handoffSlot(main, slot) {
   const { lock, rec } = cycle(main);
@@ -355,7 +355,7 @@ export async function handoffSlot(main, slot) {
         (prev) => {
           const cur = prev && prev.slots && prev.slots[n];
           if (!cur) throw new Error(`refused: slot ${slot} was never minted`);
-          if (cur.generation >= MAX_GENERATION) throw new Error(`refused: slot ${slot} already had two handoffs`);
+          if (cur.generation >= MAX_GENERATION) throw new Error(`refused: slot ${slot} already ran three generations (two handoffs or re-walks)`);
           entry = { ...cur, generation: cur.generation + 1, tokenHash: sha256(token), retired: [...(cur.retired ?? []), ...(cur.tokenHash ? [cur.tokenHash] : [])], submitted: false };
           return { ...prev, slots: { ...prev.slots, [n]: entry } };
         },

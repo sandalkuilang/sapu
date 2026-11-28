@@ -2457,6 +2457,12 @@ describe("argus-live map-check", () => {
     });
   }
 
+  it("a root written ./src/routes/ is the root src/routes: its journeys stay", () => {
+    const t = mapRepo();
+    t.map([journey("ok", [BUY, SETTLE])], { roots: ["./src/routes/", "src/jobs/"] });
+    expect(mapCheck(t.main).kept.map((j: Obj) => j.id)).toEqual(["ok"]);
+  });
+
   it("drops a later duplicate id and an id that is not kebab-case; the route / needs only an anchor under roots", () => {
     const t = mapRepo();
     const home = { ...BUY, route: "/" };

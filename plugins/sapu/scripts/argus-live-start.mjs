@@ -196,11 +196,14 @@ export function refuseLinksIntoMain(worktree, main) {
   }
 }
 
+/** A file whose name says it holds secrets: env files, credential stores, keys and certificates. */
+const SECRET_FILE = /^\.env|\.env$|^\.envrc$|^\.dev\.vars$|^\.(?:npmrc|netrc|pgpass|pypirc|git-credentials)$|credentials|secret|^id_[a-z0-9_]+$|\.(?:pem|key|p12|pfx|jks|keystore)$/i;
+
 /**
  * A failed setup step's evidence kept in `keep` (a directory `down` keeps; null keeps nothing → ""): its output
  * `text` as `setup.log`, and the last 5 regular files of at most 1 MB it names by absolute path whose real path
  * lies under the real path of one of `under` (a tool's own debug log under the run's HOME; a symlink or `..` out of
- * them is not followed; a trailing `.` or `]` is punctuation; an env file `.env*` never), each by its basename
+ * them is not followed; a trailing `.` or `]` is punctuation; never a secret-holding file, SECRET_FILE), each by its basename
  * (prefixed with its place on a clash), 0600, every secret value masked in any of its forms (fence clean)
  * → `; output in <keep>/setup.log[, with <n> file(s) it names]`. A file that cannot be read is skipped, and a keep
  * that fails returns "": it never hides the step's own error.
@@ -229,8 +232,8 @@ export function keepFailed(text, under, keep, secrets = {}) {
     const files = [...new Set((text || "").match(/\/[^\s'"`|,;:()<>]+/g) ?? [])]
       .map((p) => real(p.replace(/[.\]]+$/, "")))
       .filter((p) => p && roots.some((r) => within(r, p)))
-      // An env file is the run's secrets themselves: never kept, whatever its encoding.
-      .filter((p, i, all) => all.indexOf(p) === i && !/^\.env(\.|$)/.test(path.basename(p)) && small(p))
+      // A file that holds secrets by its kind (env, credentials, keys) is never kept, whatever its encoding.
+      .filter((p, i, all) => all.indexOf(p) === i && !SECRET_FILE.test(path.basename(p)) && small(p))
       .slice(-5);
     const taken = new Set(["setup.log"]);
     let n = 0;
@@ -288,7 +291,7 @@ export async function runSetup(worktree, config, env, { main = findMain(worktree
       fs.closeSync(fd);
       if (record && r && r.exited) record.exited = true; // its leader is gone, a daemon it left is not
     }
-    const out = () => `${tail(redact(readFrom(log, from), secrets))}${keepFailed(readFrom(log, from), [env.HOME, worktree], keep, secrets)}`;
+    const out = () => `${tail(clean(readFrom(log, from), { secrets }))}${keepFailed(readFrom(log, from), [env.HOME, worktree], keep, secrets)}`;
     if (r.timedOut) {
       killGroup(pgid);
       throw new Error(`failed: setup ${shown} timed out (the cycle's deadline): ${out()}`);
@@ -458,7 +461,7 @@ export async function waitHealth(entry, started, { timeoutS, aliveAfterMs = 5000
     const x = started.exit;
     if (!x) return null;
     if (x.code === 0 && entry.stop) return null;
-    return new Error(`failed: ${entry.name} exited (code ${x.code ?? x.signal}) before its health passed; log ${started.log}: ${tail(redact(readFrom(started.log, 0), secrets))}`);
+    return new Error(`failed: ${entry.name} exited (code ${x.code ?? x.signal}) before its health passed; log ${started.log}: ${tail(clean(readFrom(started.log, 0), { secrets }))}`);
   };
   const timeout = () => new Error(`failed: ${entry.name} was not healthy within ${timeoutS} s; log ${started.log}`);
   if (!entry.health) {
@@ -569,7 +572,7 @@ async function runStep(name, cmd, { worktree, env, logs, deadline, secrets = {},
   }
   if (r.timedOut) throw new Error(`failed: ${name} timed out (the cycle's deadline)`);
   if (r.error) throw new Error(`failed: ${name}: ${redact(r.error.message, secrets)}`);
-  if (r.status !== 0) throw new Error(`failed: ${name} exited ${r.status ?? r.signal}: ${tail(redact(readFrom(log, from), secrets))}`);
+  if (r.status !== 0) throw new Error(`failed: ${name} exited ${r.status ?? r.signal}: ${tail(clean(readFrom(log, from), { secrets }))}`);
 }
 
 async function startHealthy(entry, ctx) {
