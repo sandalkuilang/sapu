@@ -92,6 +92,12 @@ export function stepLines(steps, { pages, oracle = null, smoke = false, checks =
         return smoke ? `login(${p}, baseURL, ${JSON.stringify(s.as)}, ${str(s.user)}, ${str(s.password)})` : `login(${p}, ${str(s.user)}, ${str(s.password)})`;
       case "trigger":
         return `trigger(${str(s.name)}, [${s.values.map(str).join(", ")}])`;
+      case "step-up": {
+        if (!smoke) return `stepUp(${p})`;
+        // The password the account's own login in the path gave, else the support's: the configured user's from the environment.
+        const own = steps.filter((x) => x.do === "login" && x.as === s.as && x.n < s.n).at(-1);
+        return `stepUp(${p}, baseURL, ${JSON.stringify(s.as)}${own ? `, ${str(own.password)}` : ""})`;
+      }
       default:
         return `${loc(s)}.${s.do}()`; // click, dblclick, hover, check, uncheck
     }
@@ -283,9 +289,10 @@ export const READ_VALUE = `async function readValue(target: Locator): Promise<st
  * failure named by its hook and exit only; live.json's `env` block is not reproduced: the job's environment is); the RED test's `readValue` and error collector; TOTP
  * as the wrapper computes it (Node's crypto); the wrapper's login template verbatim and `signInPage`, which
  * takes the password and TOTP secret as values the caller read from the environment; `login` for a created
- * account; every registered check's source (the taste core's arms each context `open` makes in the taste project).
+ * account; every registered check's source (the taste core's arms each context `open` makes in the taste project);
+ * with `stepUps` (the configured accounts a path's step-up answers as, maybe none), `stepUp` (stepUpSource).
  */
-export function supportFile({ live, smoke, roles }) {
+export function supportFile({ live, smoke, roles, stepUps = null }) {
   const hooks = hooksOf(live, smoke);
   const sources = checkSources();
   const body = [
@@ -368,6 +375,7 @@ export function supportFile({ live, smoke, roles }) {
     ...loginTable(live, roles),
     ...stage("credentials", "credentialsStage"),
     ...stage("otp", "otpStage"),
+    ...(stepUps ? stepUpSource(live, stepUps) : []),
     "",
     "/** Signs `account` in on `page` with the wrapper's login template; a one-time code from `totpSecret` (the next step's when under 3 s of this one remain). */",
     "export async function signInPage(page: Page, baseURL: string | undefined, account: string, user: string, password: string, totpSecret: string | null): Promise<void> {",
@@ -407,8 +415,45 @@ export function screensOf(id, steps, smoke) {
   return [...named].sort((a, b) => a - b);
 }
 
+/**
+ * The support's step-up (only when a path has one): the wrapper's stepup and stepupOtp stages verbatim, the
+ * `${NAME}` names of the password and TOTP secret of each account of `accounts` (never a value), and
+ * `stepUp(page, baseURL, account, password?)` — `password` the one a path's own login gave, else the account's
+ * from the environment; the code for a time step as signInPage takes it; only on the suite's base URL's origin.
+ */
+function stepUpSource(live, accounts) {
+  const table = Object.fromEntries(accountRows(live, accounts).map((r) => [r.account, { password: r.password, totp: r.totp }]));
+  const none = "null as unknown as (pg: Page) => Locator";
+  return [
+    ...stage("stepup", "stepUpStage"),
+    ...stage("stepupOtp", "stepUpOtpStage"),
+    `const STEP_UP: Record<string, { password: string; totp: string | null }> = ${literal(table)};`,
+    "function fromEnv(name: string): string {",
+    "  const v = process.env[name];",
+    '  if (!v) throw new Error("argus-smoke: the environment has no " + name);',
+    "  return v;",
+    "}",
+    "",
+    "/** Answers the page's step-up prompt as `account`: its password (`password`, a path's own login's, else the environment's), then a one-time code when the page asks. */",
+    "export async function stepUp(page: Page, baseURL: string | undefined, account: string, password?: string): Promise<void> {",
+    "  const own = STEP_UP[account];",
+    '  if (password === undefined && !own) throw new Error("argus-smoke: " + account + " has no password for a step-up");',
+    "  const origins = [new URL(String(baseURL)).origin];",
+    `  let r = await stepUpStage(page, { password: password ?? fromEnv(own.password), origins, settleMs: SETTLE }, ${none}, null);`,
+    '  if (r.state === "otp") {',
+    "    const secret = password === undefined && own.totp ? fromEnv(own.totp) : null;",
+    '    if (!secret) throw new Error("argus-smoke: " + account + " needs a TOTP secret");',
+    "    const now = Date.now();",
+    "    const step = Math.floor(now / 30_000) + (30_000 - (now % 30_000) < 3000 ? 1 : 0);",
+    `    r = await stepUpOtpStage(page, { code: totp(secret, step), origins, settleMs: SETTLE }, ${none}, null);`,
+    "  }",
+    '  if (r.state !== "ok") throw new Error("argus-smoke: " + account + " step-up failed (" + r.state + ")");',
+    "}",
+  ];
+}
+
 /** The names a smoke test declares itself: a page variable never takes one. */
-const OWN = ["SETTLE", "marker", "opened", "open", "login", "trigger", "fact", "mail", "readValue", "collectErrors", "newMarker", "inProject", "browser", "baseURL", "viewport", "test", "expect"];
+const OWN = ["SETTLE", "marker", "opened", "open", "login", "stepUp", "trigger", "fact", "mail", "readValue", "collectErrors", "newMarker", "inProject", "browser", "baseURL", "viewport", "test", "expect"];
 
 /**
  * `<id>.spec.ts` (spec §19.5) of path `path` (the raw DSL list) of journey `id` → its text: one `test` titled
@@ -454,11 +499,11 @@ export function smokeSpec({ id, path, live, smoke, quarantined = false, routes =
   const body = [
     'import { test, expect } from "@playwright/test";',
     'import type { BrowserContext } from "@playwright/test";',
-    'import { collectErrors, fact, inProject, login, mail, newMarker, open, readValue, SETTLE, trigger } from "./support";',
+    `import { collectErrors, fact, inProject, login, mail, newMarker, open, readValue, SETTLE, ${steps.some((s) => s.do === "step-up") ? "stepUp, " : ""}trigger } from "./support";`,
     ...([...pages.keys()].some(command) ? ['import { signedIn } from "./fixtures";'] : []),
     "",
     // A trace keeps every fill's value as typed, and CI uploads it: a path that types a password records none.
-    ...(steps.some((s) => s.do === "login") ? ['test.use({ trace: "off" });', ""] : []),
+    ...(steps.some((s) => s.do === "login" || s.do === "step-up") ? ['test.use({ trace: "off" });', ""] : []),
     `test(${JSON.stringify(id)}, ${literal(details)}, async ({ browser, baseURL, viewport }) => {`,
     "  const marker = newMarker();",
     "  const opened: BrowserContext[] = [];",
@@ -551,6 +596,7 @@ export function generateSuite({ paths, live, smoke, quarantine = [] }) {
   const signed = new Set();
   const roles = new Set();
   let command = false;
+  let stepUps = null;
   for (const { id, path, routes = [] } of [...paths].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     files[`${id}.spec.ts`] = smokeSpec({ id, path, live, smoke, quarantined: quarantine.includes(id), routes });
     const { steps } = parseRepro(path, { accounts: suiteAccounts(live), live, path: true });
@@ -566,9 +612,13 @@ export function generateSuite({ paths, live, smoke, quarantine = [] }) {
       }
     }
     for (const s of steps) if (s.do === "login") roles.add(s.as.split(".")[0]);
+    for (const s of steps.filter((x) => x.do === "step-up")) {
+      stepUps ??= new Set();
+      if (!steps.some((x) => x.do === "login" && x.as === s.as && x.n < s.n)) stepUps.add(s.as);
+    }
   }
   files["auth.setup.ts"] = authSetup({ live, accounts: [...signed].sort() });
-  files["support.ts"] = supportFile({ live, smoke, roles: [...roles].sort() });
+  files["support.ts"] = supportFile({ live, smoke, roles: [...roles].sort(), stepUps: stepUps && [...stepUps].sort() });
   files["playwright.config.ts"] = smokeConfig({ live, smoke });
   files["package.json"] = packageJson();
   files[".gitignore"] = suiteGitignore();

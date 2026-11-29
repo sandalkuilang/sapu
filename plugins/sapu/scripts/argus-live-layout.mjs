@@ -602,7 +602,7 @@ const soft = (fn, args, what) => `expect.soft(await (await import("./support")).
 const perStep = (fn, what, more = () => []) => (step, ctx) =>
   step.as === "system" ? [] : [soft(fn, ["opened", accountsOf(ctx.steps).indexOf(step.as), step.n, J(ctx.id), J(allowOf(ctx)), ...more(step, ctx)], `${what}: step ${step.n}`)];
 /** Steps that may change what a sibling context sees of the same URL. */
-const MUTATING = ["click", "dblclick", "press", "reload", "login", "go-back"];
+const MUTATING = ["click", "dblclick", "press", "reload", "login", "step-up", "go-back"];
 
 /** A repro string as an expression of the test's variables, or null when it names a value not read before step `n`. */
 function valueExpr(s, steps, n) {

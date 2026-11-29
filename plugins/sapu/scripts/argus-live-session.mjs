@@ -15,7 +15,7 @@ import { appendLedger, appendSeen, ledgerEntries, seenIds } from "./argus-live-l
 import { liveDir } from "./argus-live-lock.mjs";
 import { readJourneys } from "./argus-live-map.mjs";
 import { activeSink, measure, PERF_SCRIPT } from "./argus-live-perf.mjs";
-import { commandLogin, loginCode, loginPlan, loginRetry, loginStageSource, runCode } from "./argus-live-login.mjs";
+import { commandLogin, loginCode, loginPlan, loginRetry, loginStageSource, runCode, stepUp } from "./argus-live-login.mjs";
 import { run, runAsync } from "./argus-live-proc.mjs";
 import { browserHome, logsDir, readRun, recordedSecrets } from "./argus-live-run.mjs";
 import { writeVerdict } from "./argus-live-scrub.mjs";
@@ -87,7 +87,7 @@ export async function drainSessions(main, runId, records, { js = null, runner = 
   if (marks.length) appendLedger(main, runId, marks);
 }
 
-/** Every value the output must never show: the env_file's (now and as `up` read them), every role password and TOTP secret, and the passwords of accounts the journey created. */
+/** Every value the output must never show: the env_file's (now and as `up` read them), every role password and TOTP secret, the passwords of accounts the journey created, and the one-time codes step-ups typed (state.stepUpCodes). */
 export function maskSecrets(main, config, live, state) {
   const out = { ...recordedSecrets(main, config), ...loadLive(main).secrets };
   for (const [role, r] of Object.entries((live && live.roles) || {})) {
@@ -97,6 +97,7 @@ export function maskSecrets(main, config, live, state) {
     });
   }
   for (const [a, c] of Object.entries(state.created ?? {})) if (c && typeof c.password === "string") out[`created:${a}`] = c.password;
+  (Array.isArray(state.stepUpCodes) ? state.stepUpCodes : []).forEach((c, i) => typeof c === "string" && (out[`step-up:${i}`] = c));
   return out;
 }
 
@@ -668,6 +669,9 @@ export function sessionDriver({ main, runId, slot, account, rec, live, envSecret
     if (res.ok) d.state.signedIn = true;
     return res;
   };
+  /** Answers the page's step-up prompt with the account's own password (and TOTP) on the run's own instance (stepUp); an account the wrapper holds no password of is `no-password`. */
+  d.stepUp = async (c = d.credentials()) =>
+    c && typeof c.password === "string" ? stepUp({ main, session: name, password: c.password, totpSecret: c.totpSecret, origins: rec.origins ?? [], plan, js, home: home(), cwd: dir, runner: cliRunner }) : { ok: false, reason: "no-password", code: null };
   d.gone = (res, session) => res.code !== 0 && (NOT_OPEN.test(`${res.stdout}\n${res.stderr}`) || !sessionAlive(session, runner));
   d.reopen = async (session) => {
     if (d.state.drained === false) appendLedger(main, runId, [{ c: "incomplete", v: `${name} lost before its drain` }]);
