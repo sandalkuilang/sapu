@@ -371,7 +371,7 @@ describe("argus-live codegen — the split into -codegen and -codeproj (phase 7,
   // Every file of a suite that reaches every project, check registry and config branch, by its sha256: the split
   // moved code and changed no output. A lane that changes the output on purpose updates these digests in its
   // commit: S1 did (the taste project and core, the bar's version in every header); a probe lane's sources and
-  // expressions reach support.ts, so T1's and T2's merges move it again, and so does a change to the login stage it embeds (2.32.0: the usable-field check).
+  // expressions reach support.ts, so T1's and T2's merges move it again, and so does a change to the login stage it embeds (2.32.0: the usable-field check), and the TOTP step reservation (2.36.6).
   const GOLDEN: Record<string, string> = {
     ".gitignore": "5db585b9b755341b58c08d6d04a692d9626ce9d2a7c900417e9e9305535f2151",
     "auth.setup.ts": "a2af7331be220f6e5684857e5be3fe2363e2c7efcedb32dfd01f78537870ff29",
@@ -379,7 +379,7 @@ describe("argus-live codegen — the split into -codegen and -codeproj (phase 7,
     "package.json": "5da67b6735aff632b3a3e5673cad279ba4a0a80c8bf0c61a774ad7364d3db856",
     "playwright.config.ts": "e8564f300b89f2f041c93797ad54efde5df6ea363efb83a93844ea74a5836321",
     "refund.spec.ts": "0125b0b69225d90ac7fb27f00883bf49d214bb65de27336bdda05514271344ec",
-    "support.ts": "7ca05d5e447613df806ad2fee9c33d6afc81f41fecd6e6f41c5588cddc903b24",
+    "support.ts": "b236af8e5703fdb447ac70a102bf56b00bbf59e85ee2b150c07949f7ac205ad1",
   };
 
   it("leaves every generated file byte-identical", () => {

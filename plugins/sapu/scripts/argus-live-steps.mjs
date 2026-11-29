@@ -5,7 +5,6 @@
 // <JSON>;`, its target only through targetCode — whose every answer drains the session's hook;
 // reductions names the units minimize may drop. Path mode (spec §19.4) reads the smoke suite's paths:
 // no final, the selector order, seed triggers only; suiteAccounts and pathChecks serve it.
-import { CREATED } from "./argus-live-config.mjs";
 import { ruleExpression as easeExpression } from "./argus-live-ease.mjs";
 import { fillArgv } from "./argus-live-hooks.mjs";
 import { LAYOUT_KINDS, pageExpression } from "./argus-live-layout.mjs";
@@ -13,7 +12,7 @@ import { HELPERS } from "./argus-live-login.mjs";
 import { BLOCKED_ERROR } from "./argus-live-origin.mjs";
 import { ORACLES } from "./argus-live-return.mjs";
 import { configuredUser } from "./argus-live-session.mjs";
-import { accountOf } from "./argus-live-slots.mjs";
+import { accountOf, CREATED } from "./argus-live-slots.mjs";
 import { ruleExpression as tasteExpression } from "./argus-live-taste.mjs";
 import { FAMILIES, laneOnly, loadBar } from "./argus-live-tastecfg.mjs";
 import { parseTarget, targetCode } from "./argus-live-targets.mjs";
