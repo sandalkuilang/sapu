@@ -443,6 +443,24 @@ export async function runOnce(main, ref, { list = null, i = null, path: smoke = 
             save(u, { created: { ...(readSlotState(rdir).created ?? {}), [s.as]: { user: sub.user, password: sub.password } } });
             await traceStart(u);
             line(s, "ok");
+          } else if (s.do === "step-up") {
+            // The account's own password (and TOTP) by the driver, with the trace stopped: a trace keeps every typed value.
+            const u = await use(s.as, s.n);
+            await traceStop(u);
+            u.d.state.drained = false;
+            save(u);
+            const res = await u.d.stepUp();
+            if (res.code) {
+              created.push(res.code);
+              secrets = mask();
+            }
+            log(s, { ok: res.ok, reason: res.ok ? null : res.reason });
+            if (!res.ok) {
+              line(s, "failed");
+              throw new Harness(`step ${s.n} ${s.as} step-up failed (${res.reason})`);
+            }
+            await traceStart(u);
+            line(s, "ok");
           } else if (s.do) {
             await acted(s, await browserStep(s));
           } else {

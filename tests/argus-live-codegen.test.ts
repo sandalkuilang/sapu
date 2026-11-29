@@ -94,6 +94,50 @@ describe("argus-live codegen — the RED test through the moved builder", () => 
   });
 });
 
+describe("argus-live codegen — step-up", () => {
+  const ACC = { "customer.1": "buyer1@example.test", "customer.2": "+", "sales.1": "sales1@example.test", "admin.1": null, "anon.1": null };
+  const DONE = { expect: "visible", target: { text: "Deleted" } };
+  const parse = (list: Obj[], path = false) => parseRepro(list, path ? { accounts: { "customer.1": "buyer1@example.test", "sales.1": "sales1@example.test", "admin.1": null, "anon.1": null }, live: LIVE(), path } : { accounts: ACC, live: LIVE() });
+  const at = (a: string) => [{ as: a, do: "step-up" }, { as: a, ...DONE, final: "discoverability" }];
+
+  it("parseRepro: step-up is an account's own action, never anon's, a login-command role's, a parallel member, or a created account's before its login", () => {
+    expect(parse(at("sales.1")).steps[0]).toEqual({ n: 1, as: "sales.1", do: "step-up" });
+    expect(() => parse(at("anon"))).toThrow("refused: repro: step 1: anon is never signed in");
+    expect(() => parse([{ as: "sales", do: "step-up" }, { as: "sales", do: "goto", path: "/" }, { as: "sales", ...DONE, final: "discoverability" }])).toThrow("refused: repro: step 1: step-up changes state: an expect as sales.1 must follow before its next action");
+    expect(() => parse(at("admin"))).toThrow("refused: repro: step 1: step-up: admin signs in by its login command, so the wrapper holds no password of it");
+    expect(() => parse([{ as: "system", do: "step-up" }, { as: "sales", ...DONE, final: "discoverability" }])).toThrow("refused: repro: step 1: system only triggers, reads facts and reads mail");
+    expect(() => parse([{ as: "sales", do: "step-up", target: { label: "Password" } }, { as: "sales", ...DONE, final: "discoverability" }])).toThrow('refused: repro: step 1: unknown key "target"');
+    expect(() => parse(at("customer.2"))).toThrow("refused: repro: step 1: step-up: customer.2 has no password yet (its login comes first)");
+    const login = { as: "customer.2", do: "login", user: "new-{{marker}}@example.test", password: "Pw-{{marker}}" };
+    expect(parse([login, { as: "customer.2", expect: "visible", target: { text: "Hi" } }, ...at("customer.2")]).steps[2]).toMatchObject({ do: "step-up", as: "customer.2" });
+    expect(() => parse([{ parallel: [{ as: "sales", do: "step-up" }, { as: "customer", do: "click", target: { role: "button", name: "Go" } }] }, { as: "sales", ...DONE, final: "discoverability" }])).toThrow("refused: repro: step 1: a parallel group holds 2 to 8 actions of different accounts");
+  });
+
+  it("the RED test stubs stepUp; the suite's support answers it from the environment by name, or with a path's own login's password", () => {
+    const { context, steps } = parse(at("sales.1"));
+    const red = redTest({ journey: "danger", oracle: "discoverability", ref: "1.1.1", context, steps, settleMs: 3000 });
+    expect(red).toContain("Wire signedIn, stepUp, trigger");
+    expect(red).toContain('throw new Error("wire stepUp to this repo\'s E2E helpers");');
+    expect(red).toContain("await stepUp(sales1);");
+    expect(check(red).code).toBe(0);
+    const login = { as: "customer.2", do: "login", user: "new-{{marker}}@example.test", password: "Pw-{{marker}}" };
+    const path = [{ as: "sales", do: "goto", path: "/danger" }, { as: "sales", do: "step-up" }, { as: "sales", ...DONE }, login, { as: "customer.2", ...DONE }, { as: "customer.2", do: "step-up" }, { as: "customer.2", ...DONE }];
+    const files = generateSuite({ paths: [{ id: "danger", path }], live: LIVE(), smoke: SMOKE() }) as Record<string, string>;
+    const spec = files["danger.spec.ts"];
+    expect(spec).toContain('test.use({ trace: "off" });');
+    expect(spec).toContain("stepUp, trigger } from \"./support\";");
+    expect(spec).toMatch(/await stepUp\(sales1, baseURL, "sales\.1"\);/);
+    expect(spec).toMatch(/await stepUp\(customer2, baseURL, "customer\.2", "Pw-" \+ marker\);/);
+    const support = files["support.ts"];
+    expect(support).toContain('const STEP_UP: Record<string, { password: string; totp: string | null }> = {"sales.1": {"password": "PW", "totp": "SALES_TOTP"}};');
+    expect(support).toContain(loginStageSource("stepup"));
+    expect(support).toContain(loginStageSource("stepupOtp"));
+    for (const f of ["danger.spec.ts", "support.ts"]) expect(check(files[f]).code, f).toBe(0);
+    // A suite with no step-up carries none of it.
+    expect(generateSuite({ paths: [{ id: "checkout", path: PATH() }], live: LIVE(), smoke: SMOKE() })["support.ts"]).not.toContain("stepUp");
+  });
+});
+
 describe("argus-live codegen — smokeSpec", () => {
   it("bans hard waits, CSS and XPath, template literals, serial and shared state, and fixme", () => {
     const text = spec();
@@ -623,6 +667,21 @@ describe("argus-live codegen — the generated suite under the pinned runner", (
     const steps = (s: Obj): string[] => [...(s.specs ?? []).flatMap((x: Obj) => x.tests.flatMap((t: Obj) => t.results.flatMap((res: Obj) => (res.steps ?? []).map((st: Obj) => st.title)))), ...(s.suites ?? []).flatMap(steps)];
     expect(results.suites.flatMap(steps)).toEqual(expect.arrayContaining(["step 3 do:click", "step 6 expect:fact-equals", "step 7 expect:visible"]));
     // No password reached the suite's files or the runner's output.
+    for (const [f, text] of Object.entries(files)) expect(text.includes(PW), f).toBe(false);
+    expect(r.out.includes(PW)).toBe(false);
+  }, 480_000);
+
+  it("a path's step-up passes under the runner: the support answers it from the environment, the one-time code too", async () => {
+    const danger = (a: string, q = "") => [
+      { as: a, do: "goto", path: `/account/danger${q}` },
+      { as: a, do: "click", target: { role: "button", name: "Delete data" } },
+      { as: a, do: "step-up" },
+      { as: a, expect: "visible", target: { text: "Data deleted" } },
+    ];
+    const { files, run } = await fixtureSuite({ paths: [{ id: "buyer-danger", path: danger("buyer") }, { id: "clerk-danger", path: danger("clerk", "?plain=1") }] });
+    const r = run(["--update-snapshots=missing"]);
+    expect(r.status, r.out).toBe(0);
+    expect(r.results.stats).toMatchObject({ unexpected: 0, flaky: 0 });
     for (const [f, text] of Object.entries(files)) expect(text.includes(PW), f).toBe(false);
     expect(r.out.includes(PW)).toBe(false);
   }, 480_000);

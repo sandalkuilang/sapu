@@ -24,6 +24,7 @@ import { writeVerdict } from "./argus-live-scrub.mjs";
 import { boundSeed, sourceLines } from "./argus-live-seed.mjs";
 import { configuredUser, maskSecrets, sessionDriver } from "./argus-live-session.mjs";
 import { accountOf, readSlotState, refuseNotLive, slotLockWaitMs, tokenSlot, withSlotLock, writeSlotState } from "./argus-live-slots.mjs";
+import { runFailures } from "./argus-live-login.mjs";
 import { pathChecks } from "./argus-live-steps.mjs";
 import { explorerTarget } from "./argus-live-targets.mjs";
 
@@ -86,6 +87,7 @@ export const COMMANDS = {
   "tab-close": { args: ["tab?"] },
   "dialog-accept": { args: ["text?"] },
   login: { args: ["text", "text"] },
+  "step-up": { args: [] },
   code: { roleFree: true, args: ["text+"], usage: CODE_USAGE },
   trigger: { roleFree: true, args: ["text+"] },
   facts: { roleFree: true, args: ["text"] },
@@ -93,6 +95,16 @@ export const COMMANDS = {
   submit: { roleFree: true, args: ["text"], flags: { "--check": bool } },
   source: { roleFree: true, args: [] },
 };
+
+/**
+ * Why `step-up` is refused for account `account` of session driver `d`, thrown: anon, a login-command role
+ * (the wrapper holds no password of it) and an account the journey created before its `login`.
+ */
+export function stepUpRefusal(d, account) {
+  if (d.role === "anon") throw new Error("refused: anon is never signed in");
+  if (d.byCommand) throw new Error(`refused: step-up: ${d.role} signs in by its login command, so the wrapper holds no password of it`);
+  if (!d.credentials()) throw new Error(`refused: step-up: ${account} has no password yet (its login comes first)`);
+}
 
 /** `source` on any token but a seed map slot's. */
 const SOURCE_ONLY = "refused: source takes a seed map slot's token (slot <n> --map --seed)";
@@ -455,6 +467,7 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
     // A configured user (any slot's, any role's, spelled in any case) is the wrapper's to sign in: an explorer's
     // failed attempt would end another slot's journey and count towards the app's lockout of that user.
     if (p.cmd === "login" && configuredUser(live, positionals[0])) throw new Error("refused: login takes an account the journey created, never a configured user");
+    if (p.cmd === "step-up") stepUpRefusal(d, account);
   } catch (e) {
     return refused(e);
   }
@@ -493,6 +506,14 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
     return { code: 0, out: [counter, ...opening, done.ok ? "login: ok" : `login: failed (${/^error: /.test(done.reason) ? "error" : done.reason})`] };
   }
   if (!d.state.signedIn && d.wantsSignIn() && !(await d.signIn()).ok) return { code: 1, out: [`HARNESS: ${account} cannot sign in this cycle; submit status aborted`, counter] };
+  if (p.cmd === "step-up") {
+    // The account's own password (and TOTP) into the page's step-up prompt, by the wrapper; the code it typed is masked from now on.
+    const done = await d.stepUp();
+    save(done.code ? { stepUpCodes: [...(readSlotState(dir).stepUpCodes ?? []), done.code].slice(-50) } : {});
+    // A rate limit or lockout ends the account's cycle as a failed login does: other slots share its user.
+    if (done.reason === "limited") (c0 && c0.created ? createdFailures : runFailures(main, runId)).set(`${role}/${user}`, "rate-limited");
+    return { code: 0, out: [counter, ...opening, done.ok ? "step-up: ok" : `step-up: failed (${done.reason})`] };
+  }
 
   const args = [p.cmd, ...p.flags, ...(positionals.length ? ["--", ...positionals] : [])];
   const shotsBefore = p.cmd === "screenshot" ? pngsIn(dir) : null;

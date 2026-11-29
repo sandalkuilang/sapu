@@ -34,7 +34,7 @@ import { makeHome, makeWorktree, recordRunPorts, waitHealth } from "../plugins/s
 // @ts-expect-error — plain ESM script without types
 import { accountOf, handoffSlot, mintSlot, parseAccounts, readSlotState, retireAll, tokenSlot, withSlotLock, writeSlotState } from "../plugins/sapu/scripts/argus-live-slots.mjs";
 // @ts-expect-error — plain ESM script without types
-import { maskHeaders, parsePw, pw } from "../plugins/sapu/scripts/argus-live-pw.mjs";
+import { maskHeaders, parsePw, pw, stepUpRefusal } from "../plugins/sapu/scripts/argus-live-pw.mjs";
 // @ts-expect-error — plain ESM script without types
 import { intake } from "../plugins/sapu/scripts/argus-live-return.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -2685,6 +2685,41 @@ await import(${JSON.stringify(t.shim)});
     expect(t.calls().filter((c) => c.argv.includes("run-code")).at(-1)!.code).toContain('"user":"buyer8@example.test"');
     expect(await t.call("anon", "login", "a@example.test", "x")).toEqual({ code: 1, out: ["refused: anon is never signed in", "calls 4/120"] });
   }, 30_000);
+
+  it("step-up: the wrapper's stages with the account's own secrets, only the run's origins; a code it typed is masked from then on", async () => {
+    const t = await pwRun((c) => (c.roles.buyer.users[0].totp_secret = "${SALES_TOTP}"));
+    const stages = () => t.calls().filter((c) => c.argv.includes("run-code")).map((c) => String(c.code));
+    const at = { status429: false, lockout: false, origins: [] };
+    t.queue({ state: "ok", ...at });
+    expect(await t.call("buyer.1", "step-up")).toEqual({ code: 0, out: ["calls 1/120", "step-up: ok"] });
+    expect(stages().at(-1)).toContain('"password":"pw-1"');
+    expect(stages().at(-1)).toContain('"origins":["http://localhost:41001","http://localhost:41002"]');
+    // A code field after the password: a reserved step's code, never printed, masked in what the page shows next.
+    t.queue({ state: "otp", ...at }, { state: "ok", ...at });
+    expect((await t.call("buyer.1", "step-up")).out).toEqual(["calls 2/120", "step-up: ok"]);
+    const code = /"code":"(\d{6})"/.exec(stages().at(-1)!)![1];
+    expect(readSlotState(t.dir).stepUpCodes).toEqual([code]);
+    t.answer("goto", `### Page\n- Page URL: x\nyour code ${code}\n`);
+    t.queue({ signals: [], loggedIn: true, url: `${BASE}/next`, aria: "next", tabs: 1 });
+    expect((await t.call("buyer.1", "goto", "/")).out[0]).not.toContain(code);
+    // A failure says its reason only; a stage's own answer of another word is an error.
+    t.queue({ state: "still-open", ...at });
+    expect((await t.call("buyer.1", "step-up")).out).toEqual(["calls 4/120", "step-up: failed (still-open)"]);
+    t.queue({ state: "in", ...at });
+    expect((await t.call("buyer.1", "step-up")).out).toEqual(["calls 5/120", "step-up: failed (error)"]);
+    expect(await t.call("anon", "step-up")).toEqual({ code: 1, out: ["refused: anon is never signed in", "calls 6/120"] });
+    expect(await t.call("buyer.1", "step-up", "x")).toMatchObject({ code: 1 });
+    // A role the wrapper holds no password of, and a created account before its login.
+    expect(() => stepUpRefusal({ role: "admin", byCommand: true, credentials: () => null }, "admin.1")).toThrow("refused: step-up: admin signs in by its login command, so the wrapper holds no password of it");
+    expect(() => stepUpRefusal({ role: "buyer", byCommand: false, credentials: () => null }, "buyer.2")).toThrow("refused: step-up: buyer.2 has no password yet (its login comes first)");
+    // A rate limit ends the account's cycle as a failed login does: other slots share its user.
+    t.queue({ signals: [], loggedIn: true, url: `${BASE}/later`, aria: "later", tabs: 1 });
+    expect((await t.call("buyer.1", "goto", "/later")).code).toBe(0);
+    t.queue({ state: "limited", ...at });
+    expect((await t.call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: failed (limited)");
+    expect(readRun(t.main).loginFailed).toEqual({ "buyer/buyer1@example.test": "rate-limited" });
+    expect((await t.call("buyer.1", "snapshot")).out[0]).toBe("HARNESS: buyer.1 cannot sign in this cycle; submit status aborted");
+  }, 60_000);
 
   it("a slot sign-in that fails with a retryable reason is tried once more before it is recorded", async () => {
     const t = await pwRun();

@@ -5,6 +5,7 @@
 // <JSON>;`, its target only through targetCode — whose every answer drains the session's hook;
 // reductions names the units minimize may drop. Path mode (spec §19.4) reads the smoke suite's paths:
 // no final, the selector order, seed triggers only; suiteAccounts and pathChecks serve it.
+import { CREATED } from "./argus-live-config.mjs";
 import { ruleExpression as easeExpression } from "./argus-live-ease.mjs";
 import { fillArgv } from "./argus-live-hooks.mjs";
 import { LAYOUT_KINDS, pageExpression } from "./argus-live-layout.mjs";
@@ -35,6 +36,8 @@ const ACTIONS = {
   read: ["target", "save"],
   trigger: ["name", "values"],
   login: ["user", "password"],
+  // The page's step-up prompt (a password, then a one-time code when it asks), answered by the wrapper with the account's own secrets.
+  "step-up": [],
 };
 /** Each expectation's fields. */
 const EXPECTS = {
@@ -73,7 +76,7 @@ export const FINAL_KINDS = {
   taste: ["taste"],
 };
 /** Decision 6: the steps that always change state, and those that do when the page sent a request other than GET or HEAD meanwhile. */
-const ALWAYS_CHANGES = ["select", "check", "uncheck", "trigger", "login"];
+const ALWAYS_CHANGES = ["select", "check", "uncheck", "trigger", "login", "step-up"];
 export const CLICKS = ["click", "dblclick", "press"];
 /** What `system` may do: the role-free hooks, run through runHook. */
 const HOOKED = ["trigger", "fact-equals", "mail"];
@@ -265,6 +268,11 @@ function stepOf(raw, n, { accounts, live, path = false }) {
     // would refuse every issue of the finding, while one made from {{marker}} differs each run.
     if (!step.password.includes("{{marker}}")) refuse("login's password holds {{marker}} (a literal password would make the finding unfileable)");
   }
+  if (kind === "step-up") {
+    if (as.split(".")[0] === "anon") refuse("anon is never signed in");
+    const r = live.roles && live.roles[as.split(".")[0]];
+    if (r && r.login && accounts[as] !== CREATED) refuse(`step-up: ${as.split(".")[0]} signs in by its login command, so the wrapper holds no password of it`);
+  }
   if (kind === "trigger") {
     const hook = live.triggers && Object.hasOwn(live.triggers, step.name) ? live.triggers[step.name] : null;
     if (!hook) refuse(`trigger ${word(step.name)} is not in live.triggers`);
@@ -377,10 +385,12 @@ export function parseRepro(list, { accounts, live, path = false, max = path ? MA
     if (!Array.isArray(item.parallel)) throw bad();
     const members = item.parallel.map((raw) => ({ ...one(raw), group }));
     const accountsIn = new Set(members.map((s) => s.as));
-    if (members.length < 2 || members.length > 8 || accountsIn.size !== members.length || members.some((s) => !s.do || s.do === "trigger" || s.do === "login" || s.final !== undefined)) throw bad();
+    if (members.length < 2 || members.length > 8 || accountsIn.size !== members.length || members.some((s) => !s.do || s.do === "trigger" || s.do === "login" || s.do === "step-up" || s.final !== undefined)) throw bad();
     steps.push(...members);
   }
   if (!steps.length) throw new Error("refused: repro: a repro holds at least one step");
+  // A created account's step-up answers with the password its own login gave: that login comes first.
+  for (const s of steps) if (s.do === "step-up" && accounts[s.as] === CREATED && !steps.some((x) => x.do === "login" && x.as === s.as && x.n < s.n)) throw at(s.n, `step-up: ${s.as} has no password yet (its login comes first)`);
 
   // Placeholders: {{marker}}, and a name only after the read that saves it (a group's reads, after the group).
   const known = new Set(["marker"]);
@@ -659,12 +669,12 @@ export const targetFn = (step) => (step.target ? `(pg) => ${targetCode(step.targ
  * runner after checkUrl): `async page => {…}` with `const P = <JSON>;` (its kind, value, key, url, the
  * runner's settle_ms, the parallel barrier `at` and the run's origins — never its target), `const T =
  * (pg) => <targetCode>;` (or `null`), HELPERS, COMMON, the action's or the expectation's `step`, and the
- * answer through `finish` — a throw too. A `login` (signed in through the driver) and the hooks (`trigger`,
+ * answer through `finish` — a throw too. A `login` and a `step-up` (through the driver) and the hooks (`trigger`,
  * `fact-equals`, `mail`, run through runHook) have no template.
  */
 export function stepCode(step, { settleMs, at = null, runOrigins, skip = [] }) {
   const kind = step.do ?? step.expect;
-  if (step.do === "login" || HOOKED.includes(kind)) throw new Error(`failed: ${kind} has no template`);
+  if (step.do === "login" || step.do === "step-up" || HOOKED.includes(kind)) throw new Error(`failed: ${kind} has no template`);
   const P = { kind, settleMs, at, runOrigins };
   for (const k of ["url", "value", "key"]) if (step[k] !== undefined) P[k] = step[k];
   // The layout check runs as the oracle's own expression; `skip` ({check, key} rows: the journey's allowed and adopted ones) is data it is compared with.

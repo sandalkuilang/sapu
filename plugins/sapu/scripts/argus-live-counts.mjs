@@ -53,7 +53,7 @@ const pathOf = (p) => {
 /**
  * The steps of a repro (parseRepro's) that have a target and the page each acts on → `[{s, page}]`, `page` the
  * pathname its account stands on at that step or null when that is not known. A `goto` and a `url`
- * expectation set it; a click, a double click, a key press, a `login` or a `go-back` may navigate and unset
+ * expectation set it; a click, a double click, a key press, a `login`, a `step-up` or a `go-back` may navigate and unset
  * it; every other step leaves it. A `count` expectation is left out: any number is its point.
  */
 export function liveTargets(steps) {
@@ -64,7 +64,7 @@ export function liveTargets(steps) {
     if (s.target && s.expect !== "count") out.push({ s, page: at.get(s.as) ?? null });
     if (s.do === "goto") at.set(s.as, pathOf(s.path));
     else if (s.expect === "url") at.set(s.as, pathOf(s.value));
-    else if (CLICKS.includes(s.do) || s.do === "go-back" || s.do === "login") at.set(s.as, null);
+    else if (CLICKS.includes(s.do) || s.do === "go-back" || s.do === "login" || s.do === "step-up") at.set(s.as, null);
   }
   return out;
 }

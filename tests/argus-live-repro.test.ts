@@ -23,6 +23,8 @@ import { runOnce } from "../plugins/sapu/scripts/argus-live-repro.mjs";
 // @ts-expect-error — plain ESM script without types
 import { readRun, updateRun } from "../plugins/sapu/scripts/argus-live-run.mjs";
 // @ts-expect-error — plain ESM script without types
+import { readSlotState } from "../plugins/sapu/scripts/argus-live-slots.mjs";
+// @ts-expect-error — plain ESM script without types
 import { sessionDriver } from "../plugins/sapu/scripts/argus-live-session.mjs";
 
 type Obj = Record<string, any>;
@@ -94,6 +96,56 @@ describe("argus-live hook — every document watched", () => {
     const allowed = lines(await t.call("buyer.1", "layout", "target-size"));
     expect(allowed.join("\n")).not.toContain("button|Account|button");
   }, 180_000);
+
+  it("step-up answers the page's prompt with the account's own password, and its TOTP when asked, on the run's own instance only, never shown", async () => {
+    const t = await pwBrowserRun();
+    const said: string[] = [];
+    const call = async (...a: string[]) => {
+      const r = await t.call(...a);
+      said.push(r.out.join("\n"));
+      return r;
+    };
+    const DELETE = "getByRole('button', { name: 'Delete data' })";
+    const done = async (account: string) => fenced(await call(account, "find", "Data deleted"));
+    // A password only (buyer1): the dialog closes and the gated action ran.
+    for (const c of [["goto", "/account/danger"], ["click", DELETE]]) expect((await call("buyer.1", ...c)).code).toBe(0);
+    const plain = await call("buyer.1", "step-up");
+    expect(plain).toEqual({ code: 0, out: [expect.stringMatching(/^calls \d+\/\d+$/), "step-up: ok"] });
+    expect(await done("buyer.1")).toContain("Data deleted");
+    // A password, then a one-time code in the same dialog (clerk1, a TOTP account), named by the page or guessed.
+    for (const q of ["", "?plain=1"]) {
+      for (const c of [["goto", `/account/danger${q}`], ["click", DELETE]]) expect((await call("clerk.1", ...c)).code).toBe(0);
+      expect((await call("clerk.1", "step-up")).out.at(-1), q).toBe("step-up: ok");
+      expect(await done("clerk.1"), q).toContain("Data deleted");
+    }
+    // Two password fields: whose is which cannot be told, so nothing is typed.
+    for (const c of [["goto", "/account/danger?twice=1"], ["click", DELETE]]) expect((await call("buyer.1", ...c)).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: failed (ambiguous)");
+    // A server-rendered prompt: done once its page no longer asks; a wrong password re-rendered is still open.
+    expect((await call("buyer.1", "goto", "/account/danger?server=1")).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: ok");
+    expect(await done("buyer.1")).toContain("Data deleted");
+    expect((await call("buyer.1", "goto", "/account/danger?server=1&reject=1")).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: failed (still-open)");
+    // No typed value stays in the page (a trace's snapshot would keep it).
+    expect(await inSession(t, `async page => page.evaluate(() => [...document.querySelectorAll("input")].map((e) => e.value))`)).not.toContain(PW);
+    // A sign-in form is never a step-up prompt, and a page that moves to another origin gets nothing.
+    const posts = async () => ((await t.stats())["POST /login"] ?? 0) + ((await t.stats())["POST /api/step-up"] ?? 0);
+    const before = await posts();
+    expect((await call("buyer.1", "goto", "/login")).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toMatch(/^step-up: failed \((signed-out|sign-in-form)\)$/);
+    for (const c of [["goto", "/account/danger?away=1"], ["click", DELETE]]) expect((await call("buyer.1", ...c)).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toMatch(/^step-up: failed \((off-instance|no-field)\)$/);
+    expect(await posts()).toBe(before);
+    // A page that is not the run's own instance gets no secret.
+    for (const c of [["goto", "/account/danger"], ["click", DELETE]]) expect((await call("buyer.1", ...c)).code).toBe(0);
+    updateRun(t.main, t.runId, (prev: Obj) => ({ ...prev, origins: ["http://localhost:1"] }));
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: failed (off-instance)");
+    // No value of it reached the explorer, nor the codes typed: those are masked from then on.
+    const codes = (readSlotState(t.dir).stepUpCodes ?? []) as string[];
+    expect(codes).toHaveLength(2);
+    for (const text of said) for (const v of [PW, ...codes]) expect(text.includes(v)).toBe(false);
+  }, 300_000);
 
   it("the hook installs once per context", async () => {
     const t = await pwBrowserRun();
@@ -328,6 +380,23 @@ describe("argus-live repro — one run", () => {
     expect(boom.code).toBe(2);
     expect(boom.lines).toEqual(["HARNESS: failed: boom"]);
     expect(t.record(t.refs[0], 2)).toMatchObject({ exit: 2, step: null });
+  }, 900_000);
+
+  it("a step-up step replays: the wrapper answers it with the account's own password and TOTP, the trace stopped meanwhile", async () => {
+    const walk = (a: string, q = "") => [
+      { as: a, do: "goto", path: `/account/danger${q}` },
+      { as: a, do: "click", target: { role: "button", name: "Delete data" } },
+      { as: a, do: "step-up" },
+      { as: a, expect: "visible", target: { text: "Data deleted" }, final: "discoverability" },
+    ];
+    const t = await reproCycle([walk("buyer.1"), walk("clerk.1", "?plain=1")]);
+    for (const [i, a] of ["buyer.1", "clerk.1"].entries()) {
+      const r = t.repro(t.refs[i]);
+      expect([r.code, r.last], r.lines.join(" | ")).toEqual([0, "NOT REPRODUCED"]);
+      expect(r.lines).toContain(`step 3 ${a} step-up: ok`);
+      for (const l of r.lines) expect(l).toMatch(VOCABULARY);
+      expect(`${r.lines.join("\n")}\n${r.fence ?? ""}`.includes(PW)).toBe(false);
+    }
   }, 900_000);
 
   it("a run's records are absent from the next run, and values with quotes are substituted as literals", async () => {

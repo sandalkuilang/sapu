@@ -690,6 +690,12 @@ claude plugin list --json
 
 Take the `installPath` of the `sapu@sapu` entry, then compare that folder with `plugins/sapu` in the clone using `diff -rq`.
 
+#### Upgrading from a version before 2.36.6
+
+No contract key changes: start a new session, or run `/reload-plugins` in a running one. What is new in the journey lane:
+- **An explorer gets past a step-up prompt.** When a signed-in page asks its user again before a sensitive action (a password dialog, then a one-time code if the account has `totp_secret`), the explorer runs `pw '<token>' <role>.<k> step-up`. The wrapper types that account's own password from the run's env file, reserves a TOTP step as a login does, submits, and prints only `step-up: ok` (the prompt is gone and the page still signed in) or `step-up: failed (<reason>)`: `no-field`, `ambiguous` (two or more password fields: nothing is typed), `sign-in-form` (the form also asks for a user: never a step-up), `signed-out`, `still-open`, `limited`, `off-instance`, `no-totp-secret` or `error`. It types only on a page of the run's own instance (`run.json` origins, never `allow_origins`) while `logged_in` shows, checked again before every fill and submit, and wipes the typed values from the page afterwards. The code it typed is masked from every later output. `limited` ends the account's cycle as a failed login does. Anon, a login-command role and a created account before its `login` are refused.
+- **A repro and a smoke path replay it.** `{"as": "<role>.<k>", "do": "step-up"}` is a repro step (never in a `parallel` group; it changes state, so an `expect` as that account follows it). The replay answers it the same way with its trace stopped. The smoke suite's `support.ts` reads the password and TOTP secret from CI's environment by their `${NAME}`, or uses the path's own `login` password for an account the path created; its sign-in and step-up codes now reserve their time step in `.auth/totp-steps.json`, so an app that refuses a used step never sees one twice. The RED test gets a `stepUp` stub to wire.
+
 #### Upgrading from a version before 2.36.5
 
 No contract key changes: start a new session, or run `/reload-plugins` in a running one. What behaves differently in the journey lane:
