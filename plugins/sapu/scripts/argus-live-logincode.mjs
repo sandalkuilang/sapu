@@ -196,9 +196,16 @@ const STEP_UP = `  // Every probe and every fill is on a page of the run's own i
     const all = inside.length ? inside : await empties(sel);
     if (all.length > 1) return "ambiguous";
     if (!all.length) return null;
+    // A user field beside it (its own form or dialog only): autocomplete username, a user or login name or id,
+    // or a text or email input holding a value a person could change. An empty new-email field is a step-up's.
     const asksUser = await all[0].evaluate((el) => {
-      const box = el.closest("form, dialog, [role=dialog], [role=alertdialog], [aria-modal=true]") || document.body;
-      return [...box.querySelectorAll("input")].some((x) => x !== el && x.type !== "hidden" && x.getClientRects().length > 0 && (x.type === "email" || /username|email/i.test(x.getAttribute("autocomplete") || "")));
+      const box = el.closest("form, dialog, [role=dialog], [role=alertdialog], [aria-modal=true]");
+      if (!box) return false;
+      return [...box.querySelectorAll("input")].some((x) => {
+        if (x === el || x.type === "hidden" || x.type === "password" || x.getClientRects().length === 0) return false;
+        const named = /username/i.test(x.getAttribute("autocomplete") || "") || /user|login/i.test((x.name || "") + " " + (x.id || ""));
+        return named || (["text", "email", ""].includes(x.getAttribute("type") || "") && x.value !== "" && !x.readOnly && !x.disabled);
+      });
     });
     return asksUser ? "sign-in-form" : all[0];
   };
@@ -238,7 +245,15 @@ const STEP_UP = `  // Every probe and every fill is on a page of the run's own i
   const wipe = async () => {
     for (const v of [P.password, P.code].filter(Boolean)) {
       try {
-        await page.evaluate((v) => document.querySelectorAll("input").forEach((el) => el.value === v && (el.value = "")), v);
+        await page.evaluate((v) => {
+          // Through the native setter, then an input event: a framework's controlled input keeps the empty value.
+          const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          document.querySelectorAll("input").forEach((el) => {
+            if (el.value !== v) return;
+            set.call(el, "");
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+        }, v);
       } catch (e) {}
     }
   };

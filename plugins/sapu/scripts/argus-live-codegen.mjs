@@ -659,6 +659,7 @@ export function generateSuite({ paths, live, smoke, quarantine = [] }) {
     for (const s of steps) if (s.do === "login") roles.add(s.as.split(".")[0]);
     for (const s of steps.filter((x) => x.do === "step-up")) {
       stepUps ??= new Set();
+      roles.add(s.as.split(".")[0]); // its logged_in, which the step-up stage checks
       if (!steps.some((x) => x.do === "login" && x.as === s.as && x.n < s.n)) stepUps.add(s.as);
     }
   }
