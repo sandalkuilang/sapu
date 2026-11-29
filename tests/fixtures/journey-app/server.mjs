@@ -78,7 +78,10 @@
 //                 (POST /api/step-up, $APP_PW; a wrong one keeps it open with "Wrong password"); a
 //                 TOTP account is then asked a code in the same dialog (autocomplete=one-time-code, or
 //                 none with ?plain=1); once answered the dialog closes and role=status says "Data deleted".
-//                 ?twice=1 asks two password fields at once
+//                 ?twice=1 asks two password fields at once; ?server=1 renders the dialog open as a plain form
+//                 posted to the page (?reject=1: every password is wrong, re-rendered with the error); ?away=1
+//                 makes "Delete data" open nothing and move to the same page on 127.0.0.1 after 1200 ms. A
+//                 code's time step already used for the user (login's too) is refused
 //   /storage      signed in: sets localStorage.jwt (32 hex) and localStorage.theme ("dark-mode-on"),
 //                 fetches /api/me with the first bearer, /api/reset/<x> and /api/items/<id>, and
 //                 /api/me again 2000 ms after load with the second bearer; nothing of it is rendered
@@ -517,7 +520,12 @@ async function orderAction(req, res, user, id, what) {
 const stepUps = new Map();
 
 /** /account/danger's page (see the header): the step-up dialog and its script. */
-function dangerPage(user, q) {
+function dangerPage(user, q, { error = "", deleted = false } = {}) {
+  if (q.get("server") === "1") {
+    const form = `<dialog open aria-label="Confirm it is you"><form method="post" action="/account/danger?${q}"><label>Password <input type="password" name="password" autocomplete="current-password"></label>${error ? `<p role="alert">${esc(error)}</p>` : ""}<button type="submit">Confirm</button></form></dialog>`;
+    return page("Danger zone", deleted ? '<p role="status">Data deleted</p>' : form, { user });
+  }
+  if (q.get("away") === "1") return page("Danger zone", `<button type="button" onclick="setTimeout(() => { location.href = location.href.replace('//localhost:', '//127.0.0.1:').replace('away=1', 'x=1'); }, 1200)">Delete data</button>`, { user });
   const code = `<label>Code <input type="text" name="code" inputmode="numeric"${q.get("plain") === "1" ? "" : ' autocomplete="one-time-code"'}></label><button type="submit">Verify</button>`;
   const second = q.get("twice") === "1" ? '<label>New password <input type="password" name="next"></label>' : "";
   const dialog = `<dialog id="stepup" aria-label="Confirm it is you"><form id="f"><label>Password <input type="password" name="password" autocomplete="current-password"></label>${second}<p id="err"></p><button type="submit">Confirm</button></form></dialog>`;
@@ -667,6 +675,13 @@ async function handle(req, res) {
     return signedIn(() => (account(user)?.role === "clerk" ? send(res, 200, inboxRows()) : send(res, 403, "")));
   }
   if (p === "/account/danger" && req.method === "GET") return signedIn(() => send(res, 200, dangerPage(user, url.searchParams)));
+  if (p === "/account/danger" && req.method === "POST") {
+    return signedIn(async () => {
+      const form = await body(req);
+      const ok = url.searchParams.get("reject") !== "1" && form.get("password") === (account(user)?.password ?? process.env.APP_PW);
+      send(res, ok ? 200 : 401, dangerPage(user, url.searchParams, ok ? { deleted: true } : { error: "Wrong password" }));
+    });
+  }
   if (p === "/api/step-up" && req.method === "POST") {
     return signedIn(async () => {
       const form = await body(req);
@@ -674,8 +689,13 @@ async function handle(req, res) {
       const reply = (state) => (res.writeHead(200, { "content-type": "application/json" }), res.end(JSON.stringify({ state })));
       if (form.has("code")) {
         const now = Math.floor(Date.now() / 30000);
-        const ok = stepUps.get(sid) === user && [now - 1, now, now + 1].some((st) => totpAt(process.env.APP_TOTP || "", st) === form.get("code"));
-        if (ok) stepUps.delete(sid);
+        const step = [now - 1, now, now + 1].find((st) => totpAt(process.env.APP_TOTP || "", st) === form.get("code"));
+        const used = readJson("totp-used.json", {});
+        const ok = stepUps.get(sid) === user && step !== undefined && step > (used[user] ?? -1);
+        if (ok) {
+          stepUps.delete(sid);
+          writeJson("totp-used.json", { ...used, [user]: step });
+        }
         return reply(ok ? "ok" : "code");
       }
       if (form.get("password") !== (account(user)?.password ?? process.env.APP_PW)) return reply("wrong");

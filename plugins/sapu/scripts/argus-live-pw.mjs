@@ -24,6 +24,7 @@ import { writeVerdict } from "./argus-live-scrub.mjs";
 import { boundSeed, sourceLines } from "./argus-live-seed.mjs";
 import { configuredUser, maskSecrets, sessionDriver } from "./argus-live-session.mjs";
 import { accountOf, readSlotState, refuseNotLive, slotLockWaitMs, tokenSlot, withSlotLock, writeSlotState } from "./argus-live-slots.mjs";
+import { runFailures } from "./argus-live-login.mjs";
 import { pathChecks } from "./argus-live-steps.mjs";
 import { explorerTarget } from "./argus-live-targets.mjs";
 
@@ -509,6 +510,8 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
     // The account's own password (and TOTP) into the page's step-up prompt, by the wrapper; the code it typed is masked from now on.
     const done = await d.stepUp();
     save(done.code ? { stepUpCodes: [...(readSlotState(dir).stepUpCodes ?? []), done.code].slice(-50) } : {});
+    // A rate limit or lockout ends the account's cycle as a failed login does: other slots share its user.
+    if (done.reason === "limited") (c0 && c0.created ? createdFailures : runFailures(main, runId)).set(`${role}/${user}`, "rate-limited");
     return { code: 0, out: [counter, ...opening, done.ok ? "step-up: ok" : `step-up: failed (${done.reason})`] };
   }
 

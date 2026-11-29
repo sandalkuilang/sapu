@@ -121,6 +121,22 @@ describe("argus-live hook — every document watched", () => {
     // Two password fields: whose is which cannot be told, so nothing is typed.
     for (const c of [["goto", "/account/danger?twice=1"], ["click", DELETE]]) expect((await call("buyer.1", ...c)).code).toBe(0);
     expect((await call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: failed (ambiguous)");
+    // A server-rendered prompt: done once its page no longer asks; a wrong password re-rendered is still open.
+    expect((await call("buyer.1", "goto", "/account/danger?server=1")).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: ok");
+    expect(await done("buyer.1")).toContain("Data deleted");
+    expect((await call("buyer.1", "goto", "/account/danger?server=1&reject=1")).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: failed (still-open)");
+    // No typed value stays in the page (a trace's snapshot would keep it).
+    expect(await inSession(t, `async page => page.evaluate(() => [...document.querySelectorAll("input")].map((e) => e.value))`)).not.toContain(PW);
+    // A sign-in form is never a step-up prompt, and a page that moves to another origin gets nothing.
+    const posts = async () => ((await t.stats())["POST /login"] ?? 0) + ((await t.stats())["POST /api/step-up"] ?? 0);
+    const before = await posts();
+    expect((await call("buyer.1", "goto", "/login")).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toMatch(/^step-up: failed \((signed-out|sign-in-form)\)$/);
+    for (const c of [["goto", "/account/danger?away=1"], ["click", DELETE]]) expect((await call("buyer.1", ...c)).code).toBe(0);
+    expect((await call("buyer.1", "step-up")).out.at(-1)).toMatch(/^step-up: failed \((off-instance|no-field)\)$/);
+    expect(await posts()).toBe(before);
     // A page that is not the run's own instance gets no secret.
     for (const c of [["goto", "/account/danger"], ["click", DELETE]]) expect((await call("buyer.1", ...c)).code).toBe(0);
     updateRun(t.main, t.runId, (prev: Obj) => ({ ...prev, origins: ["http://localhost:1"] }));

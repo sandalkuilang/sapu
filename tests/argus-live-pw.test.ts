@@ -2712,6 +2712,13 @@ await import(${JSON.stringify(t.shim)});
     // A role the wrapper holds no password of, and a created account before its login.
     expect(() => stepUpRefusal({ role: "admin", byCommand: true, credentials: () => null }, "admin.1")).toThrow("refused: step-up: admin signs in by its login command, so the wrapper holds no password of it");
     expect(() => stepUpRefusal({ role: "buyer", byCommand: false, credentials: () => null }, "buyer.2")).toThrow("refused: step-up: buyer.2 has no password yet (its login comes first)");
+    // A rate limit ends the account's cycle as a failed login does: other slots share its user.
+    t.queue({ signals: [], loggedIn: true, url: `${BASE}/later`, aria: "later", tabs: 1 });
+    expect((await t.call("buyer.1", "goto", "/later")).code).toBe(0);
+    t.queue({ state: "limited", ...at });
+    expect((await t.call("buyer.1", "step-up")).out.at(-1)).toBe("step-up: failed (limited)");
+    expect(readRun(t.main).loginFailed).toEqual({ "buyer/buyer1@example.test": "rate-limited" });
+    expect((await t.call("buyer.1", "snapshot")).out[0]).toBe("HARNESS: buyer.1 cannot sign in this cycle; submit status aborted");
   }, 60_000);
 
   it("a slot sign-in that fails with a retryable reason is tried once more before it is recorded", async () => {

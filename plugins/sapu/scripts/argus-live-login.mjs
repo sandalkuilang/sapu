@@ -249,26 +249,27 @@ export async function login({ main, runId, session, account, user, password, tot
  * Answers a step-up prompt on signed-in session `session` (the stepup stage: the account's `password` into
  * the page's one password field, submitted; then, when a code field shows, a code for a time step reserved
  * as a login's, the stepupOtp stage) — only on the run's own instance, `origins` (run.json's, never
- * allow_origins) → `{ok: true, code}` or `{ok: false, reason, code}`, reason `no-field`, `ambiguous`,
- * `still-open`, `limited`, `off-instance`, `no-totp-secret` or `error`; `code` the one-time code typed (null
+ * allow_origins) and while logged_in shows → `{ok: true, code}` or `{ok: false, reason, code}`, reason `no-field`,
+ * `ambiguous`, `sign-in-form`, `signed-out`, `still-open`, `limited`, `off-instance`, `no-totp-secret` or `error`; `code` the one-time code typed (null
  * when none), which the caller masks from then on. A CLI that fails is `error`; nothing is ever printed.
  */
 export async function stepUp({ main, session, password, totpSecret = null, origins, plan, js, home, cwd, runner = runAsync, now = Date.now, sleep: wait = sleep }) {
-  const call = (stage, payload) => runCode({ js, session, cwd, home, code: loginCode(stage, { ...payload, origins, settleMs: plan.settleMs }), timeoutMs: stageTimeout(plan), runner });
+  const call = (stage, payload) => runCode({ js, session, cwd, home, code: loginCode(stage, { ...payload, password, origins, loggedIn: plan.loggedIn, settleMs: plan.settleMs }), timeoutMs: stageTimeout(plan), runner });
   let code = null;
   try {
-    let r = await call("stepup", { password });
+    let r = await call("stepup", {});
     if (r.state === "otp") {
-      if (!totpSecret) return { ok: false, reason: "no-totp-secret", code };
-      code = totp(totpSecret, await reserveStep(totpFile(main), totpSecret, { now, sleep: wait }));
+      // Without a secret the stage only wipes the password it left in the field.
+      if (totpSecret) code = totp(totpSecret, await reserveStep(totpFile(main), totpSecret, { now, sleep: wait }));
       r = await call("stepupOtp", { code });
+      if (!totpSecret) return { ok: false, reason: "no-totp-secret", code };
     }
     return r.state === "ok" ? { ok: true, code } : { ok: false, reason: STEP_UP_REASONS.includes(r.state) ? r.state : "error", code };
   } catch {
     return { ok: false, reason: "error", code };
   }
 }
-const STEP_UP_REASONS = ["no-field", "ambiguous", "still-open", "limited", "off-instance"];
+const STEP_UP_REASONS = ["no-field", "ambiguous", "sign-in-form", "signed-out", "still-open", "limited", "off-instance"];
 
 /** True when `host` (a cookie's domain, a leading dot dropped) is the host of one of `origins`, spelled as it spells it. */
 const runHost = (host, origins) => {

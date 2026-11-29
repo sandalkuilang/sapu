@@ -300,6 +300,7 @@ export function supportFile({ live, smoke, roles, stepUps = null }) {
     'import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page } from "@playwright/test";',
     'import { execFileSync } from "node:child_process";',
     'import { createHash, createHmac, randomBytes } from "node:crypto";',
+    'import fs from "node:fs";',
     'import path from "node:path";',
     "",
     `export const SETTLE = ${Number.isInteger(live.settle_ms) ? live.settle_ms : 10_000};`,
@@ -375,6 +376,7 @@ export function supportFile({ live, smoke, roles, stepUps = null }) {
     ...loginTable(live, roles),
     ...stage("credentials", "credentialsStage"),
     ...stage("otp", "otpStage"),
+    ...RESERVE_STEP,
     ...(stepUps ? stepUpSource(live, stepUps) : []),
     "",
     "/** Signs `account` in on `page` with the wrapper's login template; a one-time code from `totpSecret` (the next step's when under 3 s of this one remain). */",
@@ -385,8 +387,7 @@ export function supportFile({ live, smoke, roles, stepUps = null }) {
     "  let r = await credentialsStage(page, { url, user, password, settleMs: SETTLE }, L.loggedIn, L.open);",
     '  if (r.state === "otp") {',
     '    if (!totpSecret) throw new Error("argus-smoke: " + account + " needs a TOTP secret");',
-    "    const now = Date.now();",
-    "    const step = Math.floor(now / 30_000) + (30_000 - (now % 30_000) < 3000 ? 1 : 0);",
+    "    const step = await reserveStep(totpSecret);",
     "    r = await otpStage(page, { code: totp(totpSecret, step), settleMs: SETTLE }, L.loggedIn, L.open);",
     "  }",
     '  if (r.state !== "in") throw new Error("argus-smoke: " + account + " could not sign in (" + r.state + ")");',
@@ -416,6 +417,51 @@ export function screensOf(id, steps, smoke) {
 }
 
 /**
+ * The support's `reserveStep`: a time step never handed out before for a secret by any worker of the suite
+ * (`.auth/totp-steps.json`, the secret's hash only, under a lock directory stale after 30 s), the next one when
+ * under 3 s of this one remain, waited for — an app that refuses a used step (most) sees each code once.
+ */
+const RESERVE_STEP = [
+  "async function reserveStep(secret: string): Promise<number> {",
+  '  const dir = path.join(__dirname, ".auth");',
+  "  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });",
+  '  const lock = path.join(dir, "totp.lock");',
+  '  const file = path.join(dir, "totp-steps.json");',
+  '  const key = createHash("sha256").update(secret).digest("hex").slice(0, 16);',
+  "  for (let i = 0; ; i++) {",
+  "    try {",
+  "      fs.mkdirSync(lock);",
+  "      break;",
+  "    } catch (e) {",
+  "      try {",
+  "        if (Date.now() - fs.statSync(lock).mtimeMs > 30_000) fs.rmSync(lock, { recursive: true, force: true });",
+  "      } catch (e2) {}",
+  '      if (i > 1200) throw new Error("argus-smoke: the TOTP lock stays held");',
+  "      await new Promise((r) => setTimeout(r, 50));",
+  "    }",
+  "  }",
+  "  let step = 0;",
+  "  try {",
+  "    let used: Record<string, number> = {};",
+  "    try {",
+  '      used = JSON.parse(fs.readFileSync(file, "utf8"));',
+  "    } catch (e) {",
+  "      used = {};",
+  "    }",
+  "    const now = Date.now();",
+  "    step = Math.floor(now / 30_000) + (30_000 - (now % 30_000) < 3000 ? 1 : 0);",
+  "    if (Number.isInteger(used[key]) && step <= used[key]) step = used[key] + 1;",
+  "    fs.writeFileSync(file, JSON.stringify({ ...used, [key]: step }), { mode: 0o600 });",
+  "  } finally {",
+  "    fs.rmSync(lock, { recursive: true, force: true });",
+  "  }",
+  "  const wait = step * 30_000 - Date.now();",
+  "  if (wait > 0) await new Promise((r) => setTimeout(r, wait));",
+  "  return step;",
+  "}",
+];
+
+/**
  * The support's step-up (only when a path has one): the wrapper's stepup and stepupOtp stages verbatim, the
  * `${NAME}` names of the password and TOTP secret of each account of `accounts` (never a value), and
  * `stepUp(page, baseURL, account, password?)` — `password` the one a path's own login gave, else the account's
@@ -439,13 +485,12 @@ function stepUpSource(live, accounts) {
     "  const own = STEP_UP[account];",
     '  if (password === undefined && !own) throw new Error("argus-smoke: " + account + " has no password for a step-up");',
     "  const origins = [new URL(String(baseURL)).origin];",
-    `  let r = await stepUpStage(page, { password: password ?? fromEnv(own.password), origins, settleMs: SETTLE }, ${none}, null);`,
+    '  const L = LOGIN[account.split(".")[0]];',
+    "  const pw = password ?? fromEnv(own.password);",
+    `  let r = await stepUpStage(page, { password: pw, origins, settleMs: SETTLE }, L ? L.loggedIn : ${none}, null);`,
     '  if (r.state === "otp") {',
     "    const secret = password === undefined && own.totp ? fromEnv(own.totp) : null;",
-    '    if (!secret) throw new Error("argus-smoke: " + account + " needs a TOTP secret");',
-    "    const now = Date.now();",
-    "    const step = Math.floor(now / 30_000) + (30_000 - (now % 30_000) < 3000 ? 1 : 0);",
-    `    r = await stepUpOtpStage(page, { code: totp(secret, step), origins, settleMs: SETTLE }, ${none}, null);`,
+    `    r = await stepUpOtpStage(page, { password: pw, code: secret ? totp(secret, await reserveStep(secret)) : null, origins, settleMs: SETTLE }, L ? L.loggedIn : ${none}, null);`,
     "  }",
     '  if (r.state !== "ok") throw new Error("argus-smoke: " + account + " step-up failed (" + r.state + ")");',
     "}",

@@ -103,6 +103,7 @@ describe("argus-live codegen — step-up", () => {
   it("parseRepro: step-up is an account's own action, never anon's, a login-command role's, a parallel member, or a created account's before its login", () => {
     expect(parse(at("sales.1")).steps[0]).toEqual({ n: 1, as: "sales.1", do: "step-up" });
     expect(() => parse(at("anon"))).toThrow("refused: repro: step 1: anon is never signed in");
+    expect(() => parse([{ as: "sales", do: "step-up" }, { as: "sales", do: "goto", path: "/" }, { as: "sales", ...DONE, final: "discoverability" }])).toThrow("refused: repro: step 1: step-up changes state: an expect as sales.1 must follow before its next action");
     expect(() => parse(at("admin"))).toThrow("refused: repro: step 1: step-up: admin signs in by its login command, so the wrapper holds no password of it");
     expect(() => parse([{ as: "system", do: "step-up" }, { as: "sales", ...DONE, final: "discoverability" }])).toThrow("refused: repro: step 1: system only triggers, reads facts and reads mail");
     expect(() => parse([{ as: "sales", do: "step-up", target: { label: "Password" } }, { as: "sales", ...DONE, final: "discoverability" }])).toThrow('refused: repro: step 1: unknown key "target"');

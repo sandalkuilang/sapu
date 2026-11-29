@@ -76,7 +76,7 @@ export const FINAL_KINDS = {
   taste: ["taste"],
 };
 /** Decision 6: the steps that always change state, and those that do when the page sent a request other than GET or HEAD meanwhile. */
-const ALWAYS_CHANGES = ["select", "check", "uncheck", "trigger", "login"];
+const ALWAYS_CHANGES = ["select", "check", "uncheck", "trigger", "login", "step-up"];
 export const CLICKS = ["click", "dblclick", "press"];
 /** What `system` may do: the role-free hooks, run through runHook. */
 const HOOKED = ["trigger", "fact-equals", "mail"];

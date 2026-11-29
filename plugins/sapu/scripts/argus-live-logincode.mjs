@@ -168,34 +168,50 @@ const WATCH = `  const origins = new Set();
   };
 `;
 
-/** What the step-up stages share (after WATCH): the instance check, the fields they fill, a handle's visibility. */
+/** What the step-up stages share (after WATCH): the instance and signed-in checks, the fields they fill, a handle's visibility. */
 const DIALOGS = ["dialog[open]", "[role=dialog]", "[role=alertdialog]", "[aria-modal=true]"];
 const inDialog = (sel) => DIALOGS.map((d) => `${d} ${sel}`).join(", ");
-const STEP_UP = `  const own = () => {
+const CODE_TYPES = ["input[type=text]:visible", "input[type=tel]:visible", "input[type=number]:visible", "input:not([type]):visible"];
+const STEP_UP = `  // Every probe and every fill is on a page of the run's own instance, still signed in (logged_in): a page
+  // that moved elsewhere, or a sign-in form, never gets the password.
+  const own = () => {
     try {
       return P.origins.includes(new URL(page.url()).origin);
     } catch (e) {
       return false;
     }
   };
+  const OFF = "off-instance";
+  const ready = async () => (!own() ? OFF : loggedIn && !(await visible(loggedIn(page))) ? "signed-out" : null);
   // The usable empty fields "sel" matches → their locators.
   const empties = async (sel) => {
     const loc = page.locator(sel);
     return (await usable(loc, false)).filter((x) => x[1]).map((x) => loc.nth(x[0]));
   };
+  // The one step-up password field: an open dialog's, else the page's; never a new-password field, never one
+  // whose form or dialog also asks for a user (a sign-in form); two or more → "ambiguous".
   const passwordField = async () => {
-    const inside = await empties(${JSON.stringify(inDialog("input[type=password]:visible"))});
-    const all = inside.length ? inside : await empties("input[type=password]:visible");
-    return all.length === 1 ? all[0] : all.length > 1 ? "ambiguous" : null;
+    const sel = "input[type=password]:not([autocomplete~=new-password i]):visible";
+    const inside = await empties(${JSON.stringify(inDialog("input[type=password]:not([autocomplete~=new-password i]):visible"))});
+    const all = inside.length ? inside : await empties(sel);
+    if (all.length > 1) return "ambiguous";
+    if (!all.length) return null;
+    const asksUser = await all[0].evaluate((el) => {
+      const box = el.closest("form, dialog, [role=dialog], [role=alertdialog], [aria-modal=true]") || document.body;
+      return [...box.querySelectorAll("input")].some((x) => x !== el && x.type !== "hidden" && x.getClientRects().length > 0 && (x.type === "email" || /username|email/i.test(x.getAttribute("autocomplete") || "")));
+    });
+    return asksUser ? "sign-in-form" : all[0];
   };
-  // A code field: one the page names (autocomplete one-time-code); with "guess", else the one usable empty
-  // text-like input of an open dialog (strict, as otpField's fallback).
+  // A code field: one the page names (autocomplete one-time-code); with "numeric", else the one usable empty
+  // numeric input (inputmode numeric, type tel or number) of an open dialog; with "any", else its one usable
+  // empty text-like input (strict, as otpField's fallback), only once a password was submitted.
   const codeField = async (guess) => {
     const said = page.locator("input[autocomplete='one-time-code' i]:visible");
     const s = (await usable(said, false)).filter((x) => x[1]);
     if (s.length) return said.nth(s[0][0]);
     if (!guess) return null;
-    const any = page.locator(${JSON.stringify(inDialog("input[type=text]:visible") + ", " + inDialog("input[type=tel]:visible") + ", " + inDialog("input[type=number]:visible") + ", " + inDialog("input:not([type]):visible"))});
+    const sel = guess === "any" ? ${JSON.stringify(CODE_TYPES.map(inDialog).join(", "))} : ${JSON.stringify(["input[inputmode=numeric i]:visible", "input[type=tel]:visible", "input[type=number]:visible"].map(inDialog).join(", "))};
+    const any = page.locator(sel);
     const fit = (await usable(any, true)).filter((x) => x[1]);
     return fit.length === 1 ? any.nth(fit[0][0]) : null;
   };
@@ -205,6 +221,32 @@ const STEP_UP = `  const own = () => {
     } catch (e) {
       return false;
     }
+  };
+  // Done: on the own page, still signed in, no prompt left (no password or code field, no lockout text),
+  // and so for 600 ms on end (a page re-rendering its form with an error is not done).
+  let clearSince = null;
+  const finished = async (h) => {
+    if (status429) return "limited";
+    if (!own()) return OFF;
+    if (loggedIn && !(await visible(loggedIn(page)))) return (clearSince = null);
+    const open = (h && (await shown(h))) || (await passwordField()) || (await codeField("any")) || LOCKOUT.test(await bodyText(page));
+    if (open) return (clearSince = null);
+    clearSince ??= Date.now();
+    return Date.now() - clearSince >= 600 ? "ok" : null;
+  };
+  // A typed secret leaves no value behind (a trace's DOM snapshot keeps every input's value).
+  const wipe = async () => {
+    for (const v of [P.password, P.code].filter(Boolean)) {
+      try {
+        await page.evaluate((v) => document.querySelectorAll("input").forEach((el) => el.value === v && (el.value = "")), v);
+      } catch (e) {}
+    }
+  };
+  const fillOwn = async (field, v) => {
+    const r = await ready();
+    if (r) return r;
+    await field.fill(v);
+    return null;
   };
 `;
 
@@ -366,40 +408,58 @@ const STAGES = {
   }
 `,
   // Step-up: a signed-in page asking its own user again (a password, a one-time code) before a sensitive
-  // action. Only on the run's own instance (the page's origin one of P.origins). The one usable empty
-  // password field — an open dialog's, else the page's; two or more is "ambiguous" — gets P.password and is
-  // submitted, then must go within P.settleMs: "ok", or "otp" when a code field shows then. A code field the
-  // page names (autocomplete one-time-code) beside it, or a code field with no password field, is "otp"
-  // before any submit: stepupOtp fills it and submits both. Never shown to the explorer: the wrapper reads it.
+  // action. Only on the run's own instance (the page's origin one of P.origins) while logged_in shows,
+  // checked at every probe and before every fill and submit. The one step-up password field (passwordField)
+  // gets P.password and is submitted, then the prompt must go (finished): "ok", or "otp" when a code field
+  // shows then. A code field the page names beside it, or a named or numeric code field with no password
+  // field, is "otp" before any submit: stepupOtp fills it and submits both. Every typed value is wiped from
+  // the page after. Never shown to the explorer: the wrapper reads it.
   stepup: `${WATCH}${STEP_UP}  try {
-    if (!own()) return await done("off-instance");
-    const found = await settle(async () => (await passwordField()) || ((await codeField(true)) ? "code" : null), P.settleMs);
+    let off = null;
+    const found = await settle(async () => (!own() ? (off = OFF) : null) || (await passwordField()) || ((await codeField("numeric")) ? "code" : null), P.settleMs);
+    if (off) return await done(off);
     if (!found) return await done("no-field");
-    if (found === "ambiguous" || found === "code") return await done(found === "code" ? "otp" : "ambiguous");
+    if (typeof found === "string") return await done(found === "code" ? "otp" : found);
     const h = await found.elementHandle();
-    await found.fill(P.password);
+    const r = await fillOwn(found, P.password);
+    if (r) return await done(r);
     if (await codeField(false)) return await done("otp");
+    if ((off = await ready())) return (await wipe(), await done(off));
     await submit(found);
-    const outcome = await settle(async () => (status429 ? "limited" : (await shown(h)) ? null : (await codeField(true)) ? "otp" : "ok"), P.settleMs);
+    let outcome = null;
+    let code = false;
+    await settle(async () => {
+      if (!(await shown(h)) && !(await passwordField()) && own() && (await codeField("any"))) return (code = true);
+      return (outcome = await finished(h));
+    }, P.settleMs);
+    if (code) return await done("otp");
+    await wipe();
     return await done(outcome || ((await limited()) ? "limited" : "still-open"));
   } catch (e) {
+    await wipe();
     return await done("error", failure(e));
   } finally {
     unwatch();
   }
 `,
   // The step-up's one-time code: P.code into the code field stepup found, submitted (with the password
-  // beside it, when one is), and the field must go within P.settleMs.
+  // beside it, when one is); then the prompt must go (finished). Both values are wiped after.
   stepupOtp: `${WATCH}${STEP_UP}  try {
-    if (!own()) return await done("off-instance");
-    const field = await settle(() => codeField(true), P.settleMs);
-    if (!field) return await done("no-field");
+    if (!P.code) return (await wipe(), await done("no-totp-secret"));
+    let off = null;
+    const field = await settle(async () => (!own() ? (off = OFF) : null) || (await codeField("any")), P.settleMs);
+    if (off) return (await wipe(), await done(off));
+    if (!field) return (await wipe(), await done("no-field"));
     const h = await field.elementHandle();
-    await field.fill(P.code);
+    const r = await fillOwn(field, P.code);
+    if (r) return (await wipe(), await done(r));
     await submit(field);
-    const outcome = await settle(async () => (status429 ? "limited" : (await shown(h)) ? null : "ok"), P.settleMs);
+    let outcome = null;
+    await settle(async () => (outcome = await finished(h)), P.settleMs);
+    await wipe();
     return await done(outcome || ((await limited()) ? "limited" : "still-open"));
   } catch (e) {
+    await wipe();
     return await done("error", failure(e));
   } finally {
     unwatch();
