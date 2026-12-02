@@ -583,7 +583,7 @@ const BUDGETS: Record<string, number> = {
   "skills/forge/SKILL.md": 15_800, // +batched exploration, optional §Code search
   "skills/forge/reference.md": 16_384, // +bypass class G (object ownership / BOLA) with its own trigger (every route taking an object id) and route test, run by name in angle 4, and the Attack-plan row-per-class note
   "agents/ui-explorer.md": 24_886, // +the product read and its stakes (2.36.8); +the step-up command and repro step (2.36.6); +a charter that walks anew after done/aborted: its path stands alone (2.36.5); +submit refuses a missing key_step when minimize may drop a role (2.35.0); +a candidate's key_step, the step its claim is about, +submit --check judges each expectation on the live page (2.34.0); +the `=+` account for a user the journey creates and the `creates` map step, +submit counts repro targets on the live page, +a handoff return keeps its partial path (2.33.0); +a blocking false assumption ends the walk at once (2.31.0); +submit --check, code pathspecs and regex
-  "agents/curator.md": 7_800,
+  "agents/curator.md": 7_890, // +the speed rule (2.36.8)
   "skills/argus/journeys.md": 20_680, // +the product read and its stakes (2.36.8); +--handoff after done or aborted answers walk: anew, charter a fresh walk (2.36.5); +the `not discriminating` minimize row, +the taste confirm order and its budget note, a failed replay answered from the cycle's cache (2.34.0); +the `=+` account in the charter, the walking-repro refusal row, a handoff's path is replayed whole (2.33.0); +no visit for an aborted-on-seed journey (2.31.0), +renew keeps the cycle alive, no cap stop, +the Docker-gate refusal row, +repro exit 4 (deadline) and its rows
   "skills/argus/SKILL.md": 43_531, // +bypass class G (object ownership / BOLA): Auditor's static read, live swap is nemesis's (its § Seven bypass classes); +the agent-filed label check and the cycle id reserved, last in ORIENT (2.31.0); +the needs-owner label in the same check
   "skills/journey/SKILL.md": 6_764, // +the product read and its stakes (2.36.8); +a restart of the instance does not end the watcher, it reattaches (2.34.0);+show --follow again right before each `live up`, a reusing session never sees the watcher stop (2.32.0); the watcher is idempotent in the engine (2.32.0); +the orchestrator starts the watcher itself, +the `show` form; +show --follow once per session, +only the instance (2.31.0)
@@ -593,7 +593,7 @@ const BUDGETS: Record<string, number> = {
 
 describe("context budgets", () => {
   const SKILL_DEFAULT = 50_000;
-  const AGENT_LIMIT = 1_500;
+  const AGENT_LIMIT = 1_710; // +the speed rule every ladder agent carries (2.36.8)
 
   it.each(files.filter((f) => f.endsWith(".md") && (rel(f).startsWith("skills/") || rel(f).startsWith("agents/"))).map(rel))("%s", (f) => {
     const limit = BUDGETS[f] ?? (f.startsWith("agents/") ? AGENT_LIMIT : SKILL_DEFAULT);
