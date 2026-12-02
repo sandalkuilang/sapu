@@ -43,6 +43,8 @@ Most of a sweep's cost is subagents — measure with `sapu-metrics --with-subage
 
 Long processes (merge gate, `sapu-merge.sh`, agents) run in the background (`run_in_background`) and are awaited through the completion notification — not checked repeatedly, since every check re-sends the whole context. Combine small sequential shell steps into one command (one `&&`-chain or one script), not one call per step. The background command runs in that shell itself: never `nohup`, a trailing `&`, `setsid` or `disown` inside it (it then returns at once and its end sends no notification), and never a `pgrep`/`sleep` loop to wait.
 
+Independent tool calls go in one message; a file is read once; one status line per step, nothing between calls. No step and no check is dropped for speed.
+
 ## Model & effort — two axes, one source, used by sapu AND forge
 
 Pick a `sapu:sapu-*` agent (its effort is in its frontmatter); never `general-purpose` for tiered workers/reviewers — it inherits the session model.
