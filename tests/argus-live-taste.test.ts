@@ -596,7 +596,7 @@ describe("the taste lane oracle (spec §20.4; Task 0.3)", () => {
     expect(ORACLES.at(-1)).toBe("taste");
     expect(LANE_ORACLES).toEqual(["regression", "taste"]);
     const opts = { journey: "j1", accounts: { "customer.1": "buyer1@example.test" }, outFiles: [] };
-    expect(validateReturn({ journey: "j1", status: "done", candidates: [{ claim: "c", oracle: "taste", repro: [] }] }, opts).errors).toEqual([expect.stringMatching(/^candidates\[0\]\.oracle must be one of handoff, .*, viewport-locale$/)]);
+    expect(validateReturn({ journey: "j1", status: "done", candidates: [{ claim: "c", oracle: "taste", repro: [] }] }, opts).errors).toEqual([expect.stringMatching(/^candidates\[0\]\.oracle must be one of handoff, .*, access-boundary$/)]);
     expect(validateReturn({ journey: "j1", status: "done", coverage: { taste: "held" } }, opts).errors).toEqual(['coverage: "taste" is not an oracle']);
   });
 
