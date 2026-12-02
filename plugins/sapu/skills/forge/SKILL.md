@@ -7,6 +7,8 @@ description: Use when picking up an open GitHub issue in a repo that carries a s
 
 Fixer to `/sapu:argus`/`/sapu:nemesis`: they file, forge closes. **Attended** workflow — normal tool-approval prompts stay in effect; branch → PR `Closes #N` → merge per `mergeMethod`. An unattended `--dangerously-skip-permissions` loop is NOT configured and must not be inferred from this skill.
 
+**Fast.** Every call re-sends the whole context: send independent tool calls and agent dispatches in one message, chain shell steps in one command (`&&`), read a file once, await background work by its notification, and write one status line per step with nothing between calls. No step and no check is dropped for speed.
+
 Engine only: every repo fact comes from the contract (`.claude/sapu.json`) and the repo profile (`<profiles>/forge.md`, cited as *profile §…*; `<profiles>` = `dir` of `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" home`: the repo's `.claude/sapu`, or its local home outside the repo). *reference* = `${CLAUDE_PLUGIN_ROOT}/skills/forge/reference.md`.
 
 **Policy.** First `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" allowed forge` (exit 1 = stop and quote it). When its `policy` has `fileIssues: false` or `traces: "none"`, `${CLAUDE_PLUGIN_ROOT}/skills/sapu/policy.md` governs filing and every GitHub write.

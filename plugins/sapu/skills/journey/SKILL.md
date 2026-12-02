@@ -7,6 +7,8 @@ description: Use when walking the repo's web app through its real UI as every ro
 
 A door, not a methodology: a journey cycle is an argus cycle ([SKILL.md](${CLAUDE_PLUGIN_ROOT}/skills/argus/SKILL.md)) with the lane fixed to `journey`, its phases run per [journeys.md](${CLAUDE_PLUGIN_ROOT}/skills/argus/journeys.md). The map's product read says, from the code alone, what the app is for and what its users lose most; it steers every charter, score and report. Its first question on a screen is whether the UI is world-class (easy to use, elegant, modern); working correctly is its floor. Every argus gate holds; this file adds none and loosens none.
 
+**Fast.** Every call re-sends the whole context: send independent tool calls and agent dispatches in one message, chain shell steps in one command (`&&`), read a file once, await background work by its notification, and write one status line per step with nothing between calls. No step and no check is dropped for speed.
+
 **Policy.** First `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" allowed argus`, then `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" allowed journey` (exit 1 on either = stop and quote it). When the policy has `fileIssues: false` or `traces: "none"`, `${CLAUDE_PLUGIN_ROOT}/skills/sapu/policy.md` governs filing and every GitHub write, as it does for argus.
 
 **Step 1** is argus's: read the profile `<profiles>/argus.md` (missing → stop and tell the user to run `/sapu:init`). No `.argus/live.json` → stop and tell the user to run `/sapu:init` with the journey lane enabled.

@@ -7,6 +7,8 @@ description: Use when running an autonomous QA sweep of the repo's app — hunti
 
 **Step 1 — read the repo profile.** This skill is an engine; it knows no repo. Every repo fact (rule numbers, accounts, paths, vocabulary, provenance) lives in `<profiles>/argus.md` (`<profiles>` = `dir` of `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" home`: the repo's `.claude/sapu`, or its local home outside the repo), in sections cited below as **profile §<name>**; its index names the `<profiles>/argus-<topic>.md` holding each section — load a topic file only when needed. **Missing → stop and tell the user to run `/sapu:init`.** The profile adds facts and constraints, never loosens a gate. `<repo>` = `config.yml` `github.repo`.
 
+**Fast.** Every call re-sends the whole context: send independent tool calls and agent dispatches in one message, chain shell steps in one command (`&&`), read a file once, await background work by its notification, and write one status line per step with nothing between calls. No step and no check is dropped for speed.
+
 **Policy.** First `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" allowed argus` (exit 1 = stop and quote it). When its `policy` has `fileIssues: false` or `traces: "none"`, `${CLAUDE_PLUGIN_ROOT}/skills/sapu/policy.md` governs filing and every GitHub write.
 
 One invocation = **one bounded cycle**, then stop. State lives in `.argus/` (gitignored except the tracked `config.yml`) so the next cycle — maybe a session weeks later — resumes cold. `config.yml` holds the repo, URLs, seeded accounts, scope/exclusions, business-truth docs and limits; this skill never restates them.

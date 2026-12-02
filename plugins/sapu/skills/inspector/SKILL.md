@@ -7,6 +7,8 @@ description: Use when running a full release-readiness sweep of the current repo
 
 Not a fourth methodology. INSPECTOR has no evidence rules, no severity ladder, and no findings of its own — it dispatches the other three, in a fixed order, one fully finished before the next starts, each on its own model/effort, and hands back one combined summary at the end.
 
+**Fast.** Every call re-sends the whole context: send independent tool calls and agent dispatches in one message, chain shell steps in one command (`&&`), read a file once, await background work by its notification, and write one status line per step with nothing between calls. No step and no check is dropped for speed.
+
 This skill is the engine and knows no repo. It carries no profile of its own: every repo fact reaches the phases through their own profiles (`<profiles>/momus.md`, `argus.md`, `nemesis.md`), and the repo and security epic come from the contract (`.claude/sapu.json`, `${CLAUDE_PLUGIN_ROOT}/CONTRACT.md`).
 
 **Policy.** First `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" allowed inspector` (exit 1 = stop and quote it). When its `policy` has `fileIssues: false` or `traces: "none"`, `${CLAUDE_PLUGIN_ROOT}/skills/sapu/policy.md` governs filing and every GitHub write.
