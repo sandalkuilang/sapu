@@ -25,7 +25,7 @@ import { expandConfig, loadLive } from "../plugins/sapu/scripts/argus-live-confi
 // @ts-expect-error — plain ESM script without types
 import { appendLedger, appendSeen, dropLedgers, dropOldRuns, highEntropy, LEDGER_CLASSES, ledgerEntries, ledgerFile, MAX_SECRET, MIN_SECRET, readLedger, readSeen, secretHits, secretName, seenFile, seenIds } from "../plugins/sapu/scripts/argus-live-ledger.mjs";
 // @ts-expect-error — plain ESM script without types
-import { catalog, mapCheck, mergeMap, readJourneys, refreshReasons, score, selectJourneys, validateMap } from "../plugins/sapu/scripts/argus-live-map.mjs";
+import { catalog, liveStakes, mapCheck, mergeMap, productLines, readJourneys, refreshReasons, score, selectJourneys, STAKES, validateMap } from "../plugins/sapu/scripts/argus-live-map.mjs";
 // @ts-expect-error — plain ESM script without types
 import { configProblems, renewRun, up, upMap } from "../plugins/sapu/scripts/argus-live-instance.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -699,7 +699,7 @@ describe("argus-live repro DSL", () => {
     expect(validateReturn(ret("dead-end"), opts).errors).toEqual([]);
     const { errors } = validateReturn(ret("regression"), opts);
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^candidates\[0\]\.oracle must be one of handoff, .*, viewport-locale$/);
+    expect(errors[0]).toMatch(/^candidates\[0\]\.oracle must be one of handoff, .*, access-boundary$/);
     expect(validateReturn({ journey: "j1", status: "done", coverage: { regression: "held" } }, opts).errors).toEqual(['coverage: "regression" is not an oracle']);
   });
 
@@ -2402,6 +2402,8 @@ const ORDERS = [
 const BUY = { role: "buyer", route: "/orders/new", goal: "place an order", sources: [{ file: "src/routes/orders.js", line: 5, text: 'router.post("/orders/new"' }] };
 const SETTLE = { role: "system", trigger: "settle", goal: "the payment settles", sources: [{ file: "src/jobs/settle.js", line: 1, text: "export function settlePayments(queue) {" }] };
 const APPROVE = { role: "clerk", route: "/orders/:id/approve", goal: "approve it", sources: [{ file: "src/routes/orders.js", line: 7, text: 'router.post("/orders/:id/approve"' }] };
+/** A product read anchored in the map repo's code. */
+const PRODUCT = { kind: "ordering portal", users: "buyers and the clerks who approve", stakes: [{ quality: "performance", why: "buyers reorder daily", sources: BUY.sources }, { quality: "security", why: "a buyer sees its own orders only", sources: APPROVE.sources }] };
 const journey = (id: string, steps: Obj[], extra: Obj = {}) => ({ id, domain: "sales", title: `Journey ${id}`, money: false, global: false, goal: "a goal", steps, lastCycle: null, ...extra });
 /**
  * A committed repo with src/routes/orders.js (the route on line 5), src/routes/repeat.js (one line four
@@ -2495,14 +2497,14 @@ describe("argus-live map-check", () => {
     t.map([journey("ok", [{ ...BUY, role: "auditor" }])]);
     const r = t.cli();
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toEqual(["catalog: 1 journeys, 0 dropped, roles unchecked", "refresh: none"]);
+    expect(r.out).toEqual(["catalog: 1 journeys, 0 dropped, roles unchecked", "refresh: no product read"]);
   }, 30_000);
 
   it("refresh triggers", () => {
     const t = mapRepo();
     const head = () => spawnSync("git", ["-C", t.main, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
     const reasons = () => refreshReasons(t.main, { newDrops: [] });
-    const rehead = () => t.map([journey("ok", [BUY, SETTLE])]);
+    const rehead = () => t.map([journey("ok", [BUY, SETTLE])], { product: PRODUCT });
     expect(refreshReasons(committed(), { newDrops: [] })).toEqual(["no map"]);
     rehead();
     expect(reasons()).toEqual([]);
@@ -2534,7 +2536,7 @@ describe("argus-live map-check", () => {
     expect(reasons()).toEqual(["a momus report is newer than the map"]);
     rmSync(join(t.main, ".momus"), { recursive: true });
     // A head no longer in the history.
-    t.map([journey("ok", [BUY])], { head: "0123456789abcdef0123456789abcdef01234567" });
+    t.map([journey("ok", [BUY])], { head: "0123456789abcdef0123456789abcdef01234567", product: PRODUCT });
     expect(reasons()).toEqual(["the map's head is no longer in the history"]);
     expect(head()).not.toBe("0123456789abcdef0123456789abcdef01234567");
   });
@@ -2545,12 +2547,12 @@ describe("argus-live map-check", () => {
     t.map([journey("ok", [BUY]), bad]);
     const r1 = t.cli();
     expect(r1.code, r1.err).toBe(0);
-    expect(r1.out).toEqual(["dropped bad: step 1: no anchor in a route or permission file under roots names invoices", "catalog: 1 journeys, 1 dropped", "refresh: new drops: bad"]);
+    expect(r1.out).toEqual(["dropped bad: step 1: no anchor in a route or permission file under roots names invoices", "catalog: 1 journeys, 1 dropped", "refresh: new drops: bad; no product read"]);
     // A refresh returns the journey again, at the same head: dropped again, nothing more.
     const now = t.read();
     writeFileSync(t.file, JSON.stringify({ ...now, journeys: [...now.journeys, bad] }));
     const r2 = t.cli();
-    expect(r2.out).toEqual(["dropped bad: step 1: no anchor in a route or permission file under roots names invoices", "catalog: 1 journeys, 1 dropped", "refresh: none"]);
+    expect(r2.out).toEqual(["dropped bad: step 1: no anchor in a route or permission file under roots names invoices", "catalog: 1 journeys, 1 dropped", "refresh: no product read"]);
     expect(t.read().dropped).toHaveLength(1);
   }, 30_000);
 
@@ -2596,7 +2598,7 @@ describe("argus-live map-check", () => {
     expect(r.out).toEqual([
       "dropped bad: step 1: no anchor in a route or permission file under roots names invoices",
       "catalog: 3 journeys, 1 dropped",
-      "refresh: new drops: bad",
+      "refresh: new drops: bad; no product read",
       "sales:",
       "  order-to-cash — Order to cash — buyer → system → clerk money — last cycle 4, filed 2",
       "  reorder — Reorder — buyer — last cycle never, filed 0",
@@ -2680,7 +2682,8 @@ describe("argus-live map mode", () => {
     expect((await pw(t.main, [m.token, "facts", "x"])).out[0]).toBe("refused: a map slot takes only code and submit");
     const bad = await pw(t.main, [m.token, "submit", JSON.stringify({ ...MAP, extra: 1 })]);
     expect(bad).toEqual({ code: 1, out: ['refused: return: the map: unknown key "extra"'] });
-    const ok = await pw(t.main, [m.token, "submit", JSON.stringify(MAP)]);
+    expect((await pw(t.main, [m.token, "submit", JSON.stringify(MAP)])).out).toEqual(["refused: return: the map holds no product read (product: {kind, users, stakes})"]);
+    const ok = await pw(t.main, [m.token, "submit", JSON.stringify({ ...MAP, product: PRODUCT })]);
     expect(ok).toEqual({ code: 0, out: ["submitted: slot 1 generation 1 map journeys 1"] });
     expect((await pw(t.main, [m.token, "code", "files"])).out).toEqual(["refused: retired token"]);
     const lines = intake(t.main, 1);
@@ -2693,11 +2696,11 @@ describe("argus-live map mode", () => {
     const m = await mintMapSlot(t.main, { slot: 1 });
     const before = JSON.stringify(readRun(t.main));
     expect(await pw(t.main, [m.token, "submit", "--check", JSON.stringify({ ...MAP, extra: 1 })])).toEqual({ code: 1, out: ['refused: return: the map: unknown key "extra"'] });
-    expect(await pw(t.main, [m.token, "submit", "--check", JSON.stringify(MAP)])).toEqual({ code: 0, out: ["check: ok"] });
+    expect(await pw(t.main, [m.token, "submit", "--check", JSON.stringify({ ...MAP, product: PRODUCT })])).toEqual({ code: 0, out: ["check: ok"] });
     expect(JSON.stringify(readRun(t.main))).toBe(before);
     expect(() => intake(t.main, 1)).toThrow("refused: slot 1 has not submitted");
     expect((await pw(t.main, [m.token, "code", "files", "src"])).out[1]).toBe("calls 1/120");
-    expect(await pw(t.main, [m.token, "submit", JSON.stringify(MAP)])).toEqual({ code: 0, out: ["submitted: slot 1 generation 1 map journeys 1"] });
+    expect(await pw(t.main, [m.token, "submit", JSON.stringify({ ...MAP, product: PRODUCT })])).toEqual({ code: 0, out: ["submitted: slot 1 generation 1 map journeys 1"] });
   }, 30_000);
 
   it("validateMap holds the map's schema", () => {
@@ -2783,12 +2786,12 @@ describe("argus-live map mode", () => {
     commitAll(t.main, "meanwhile");
     expect(gitIn(t.main, "rev-parse", "HEAD")).not.toBe(built);
     const m = await mintMapSlot(t.main, { slot: 1 });
-    expect((await pw(t.main, [m.token, "submit", JSON.stringify(MAP)])).code).toBe(0);
+    expect((await pw(t.main, [m.token, "submit", JSON.stringify({ ...MAP, product: PRODUCT })])).code).toBe(0);
     await down(t.main, { runId: t.u.runId, graceMs: 1000 });
     runs.splice(0);
     const r = spawnCli(t.main, "map-check", "--merge", "1");
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toBe("catalog: 1 journeys, 0 dropped\nrefresh: none\n");
+    expect(r.out).toBe("catalog: 1 journeys, 0 dropped\nrefresh: none\nproduct: ordering portal, for buyers and the clerks who approve\nstake performance: buyers reorder daily\nstake security: a buyer sees its own orders only\n");
     const map = t.read();
     expect(map.head).toBe(built);
     expect(map.journeys.map((j: Obj) => [j.id, j.lastCycle])).toEqual([["order-to-cash", null]]);
@@ -3664,5 +3667,77 @@ describe("argus-live show", () => {
   it("the usage line names show", () => {
     const r = spawnSync(process.execPath, [ARGUS_LIVE, "nonsense"], { cwd: committed(), encoding: "utf8" });
     expect(r.stderr).toContain(" | show [--follow] | ");
+  });
+});
+
+describe("argus-live product read", () => {
+  const MAP = { roots: ["src/routes"], journeys: [journey("a", [BUY], { stakes: ["security"] })].map(({ lastCycle, ...j }) => j) };
+  const errs = (product: unknown, j: Obj = {}) => validateMap({ ...MAP, journeys: [{ ...MAP.journeys[0], ...j }], product }).errors;
+
+  it("every stake's oracle is one an explorer may name", () => {
+    const explorer = ORACLES.filter((o: string) => !LANE_ORACLES.includes(o));
+    for (const [q, s] of Object.entries(STAKES) as [string, Obj][]) for (const o of s.oracles) expect(explorer, `${q} ${o}`).toContain(o);
+  });
+
+  it("validateMap takes a product read and a journey's stakes, and holds their schema", () => {
+    expect(errs(PRODUCT)).toEqual([]);
+    expect(errs("portal")).toEqual(["product must be an object"]);
+    expect(errs({ ...PRODUCT, type: "b2b" })).toEqual(['product: unknown key "type"']);
+    expect(errs({ ...PRODUCT, kind: "x".repeat(81) })).toEqual(["product.kind must be a string of at most 80 characters"]);
+    expect(errs({ ...PRODUCT, users: "a\nb" })).toEqual(["product.users must hold no control character"]);
+    expect(errs({ ...PRODUCT, stakes: [] })).toEqual(["product.stakes must hold 1 to 4 entries"]);
+    expect(errs({ ...PRODUCT, stakes: [{ ...PRODUCT.stakes[0], quality: "speed" }] })).toEqual(["product.stakes[].quality holds performance, reliability, security, integrity, once each"]);
+    expect(errs({ ...PRODUCT, stakes: [PRODUCT.stakes[0], PRODUCT.stakes[0]] })).toEqual(["product.stakes[].quality holds performance, reliability, security, integrity, once each"]);
+    expect(errs({ ...PRODUCT, stakes: [{ ...PRODUCT.stakes[0], sources: [] }] })).toEqual(["product.stakes[0].sources must hold 1 to 5 anchors"]);
+    expect(errs(PRODUCT, { stakes: ["security", "security"] })).toEqual(["journeys[0].stakes holds performance, reliability, security, integrity, once each"]);
+  });
+
+  it("map-check keeps a stake only while HEAD's code anchors it, and a map with none asks for a refresh", () => {
+    const t = mapRepo();
+    const gone = { quality: "integrity", why: "amounts are charged", sources: [{ file: "src/routes/orders.js", line: 1, text: "chargeTheCustomerTwice(order)" }] };
+    t.map([journey("a", [BUY], { stakes: ["performance", "integrity"] })], { product: { ...PRODUCT, stakes: [...PRODUCT.stakes, gone] } });
+    expect(t.cli().out).toEqual([
+      "catalog: 1 journeys, 0 dropped",
+      "refresh: none",
+      "stake integrity left the product read: anchor 1 is not in src/routes/orders.js at HEAD",
+      "product: ordering portal, for buyers and the clerks who approve",
+      "stake performance: buyers reorder daily",
+      "stake security: a buyer sees its own orders only",
+    ]);
+    expect(liveStakes(t.read())).toEqual(["performance", "security"]);
+    expect(catalog(t.main)[1]).toBe("  a — Journey a — buyer performance — last cycle never, filed 0");
+    t.map([journey("a", [BUY])], { product: { ...PRODUCT, stakes: [gone] } });
+    expect(t.cli().out.slice(1)).toEqual(["refresh: no product read", "stake integrity left the product read: anchor 1 is not in src/routes/orders.js at HEAD"]);
+    expect(t.read()).not.toHaveProperty("product");
+    expect(productLines(t.read())).toEqual([]);
+  }, 30_000);
+
+  it("a returned product read replaces the map's; a return without one, or a seed map's, keeps it", () => {
+    const next = { ...PRODUCT, kind: "claims desk" };
+    expect(mergeMap({ journeys: [], product: PRODUCT }, { ...MAP, product: next }, { head: "h" }).product).toEqual(next);
+    expect(mergeMap({ journeys: [], product: PRODUCT }, MAP, { head: "h" }).product).toEqual(PRODUCT);
+    expect(mergeMap({ journeys: [], product: PRODUCT }, { ...MAP, product: next }, { head: "h", seeds: [{ kind: "doc", ref: "x:1-2" }] }).product).toEqual(PRODUCT);
+    expect(mergeMap(null, MAP, { head: "h" })).not.toHaveProperty("product");
+  });
+
+  it("a journey scores half as much again per live stake it carries, and select prints them", () => {
+    const j = journey("a", [BUY], { stakes: ["performance", "security", "integrity"] });
+    expect(score(j, { cycle: 4 })).toBe(4);
+    expect(score(j, { cycle: 4, stakes: ["performance", "security"] })).toBe(8);
+    const t = mapRepo();
+    writeFileSync(join(t.main, ".argus/live.json"), JSON.stringify({ roles: { buyer: { users: [{ user: "b1@example.test" }, { user: "b2@example.test" }] } }, triggers: {}, limits: { max_cycle_minutes: 30 } }));
+    t.map([journey("a", [BUY]), journey("b", [BUY], { stakes: ["security", "integrity"] })], { product: PRODUCT });
+    expect(selectJourneys(t.main, { cycle: 2 }).picks).toEqual([
+      // An unjudged journey's taste factor is 1.5: b's stake lifts it half as much again over a.
+      { id: "b", score: 4.5, accounts: { "buyer.1": "b1@example.test" }, stakes: ["security"] },
+      { id: "a", score: 3, accounts: { "buyer.1": "b2@example.test" } },
+    ]);
+  }, 30_000);
+
+  it("access-boundary: A, S1 on money or when the object was changed, else S2; its final is hidden or fact-equals", () => {
+    expect(classify({ oracle: "access-boundary" })).toMatchObject({ cls: "A", severity: "S2" });
+    expect(classify({ oracle: "access-boundary", money: true })).toMatchObject({ cls: "A", severity: "S1" });
+    expect(classify({ oracle: "access-boundary", actedOn: true })).toMatchObject({ cls: "A", severity: "S1" });
+    expect(FINAL_KINDS["access-boundary"]).toEqual(["hidden", "fact-equals"]);
   });
 });

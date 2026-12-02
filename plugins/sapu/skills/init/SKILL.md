@@ -7,6 +7,8 @@ description: Use when a repo needs the sapu contract before /sapu:sapu, /sapu:fo
 
 The other skills in this plugin are engines without repo knowledge; they read every repo fact from the contract (`${CLAUDE_PLUGIN_ROOT}/CONTRACT.md` — read it first, in full). `init` builds that contract. It is the only sapu skill that **asks the owner**: accounts and gates are the owner's decisions, not guesses; attack targets do not even go through init — the owner signs them personally in `.nemesis/authorization.yml`. Questions, summaries and the report are in the language CLAUDE.md sets for people (default English).
 
+**Fast.** Every call re-sends the whole context: send independent tool calls and agent dispatches in one message, chain shell steps in one command (`&&`), read a file once, await background work by its notification, and write one status line per step with nothing between calls. No step and no check is dropped for speed.
+
 ## 1. Preflight — refuse first, then work
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" preflight` from the repo root. It prints JSON: `main`, `allowedRoot`, `machineConfig`, `projectScopeOnly`, `origin`, `host`, `bare`, `ghLogin`, `gitEmail`, `userScopeInstall`, `hasContract`. Non-zero exit (a malformed machine config) → **stop** and report its message; never guess what that config meant.

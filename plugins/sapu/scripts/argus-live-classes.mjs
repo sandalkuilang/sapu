@@ -51,6 +51,11 @@ export const CLASSES = {
     () => "by outcome",
     () => "viewport or locale: rated by its outcome, as argus rates",
   ),
+  // A role the permission checks forbid read or changed another's object through the UI.
+  "access-boundary": bug(
+    (f) => (f.money || f.actedOn ? "S1" : "S2"),
+    (f) => (f.money || f.actedOn ? "access boundary crossed on money, or the object was changed" : "access boundary crossed: the object was shown, nothing changed"),
+  ),
   // Spec §19.9: an expectation a suite path held now fails. Only the owner can tell it from an intended
   // product change, which must never be "fixed" back.
   regression: bug(

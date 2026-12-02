@@ -7,6 +7,8 @@ description: Use when running an authorized offensive-security / red-team pass a
 
 Red-team sibling of `sapu:argus`: ARGUS watches, NEMESIS hunts. It thinks like a determined attacker so real attackers find nothing left to take — against **the repo's own dev environment only**, never production, never anything not explicitly authorized. This is the **engine**: it carries the methodology, the rules of engagement and the safety floor, and knows nothing about any one repo. Every repo-specific fact comes from the repo profile.
 
+**Fast.** Every call re-sends the whole context: send independent tool calls and agent dispatches in one message, chain shell steps in one command (`&&`), read a file once, await background work by its notification, and write one status line per step with nothing between calls. No step and no check is dropped for speed.
+
 **Step one, before anything else: read the repo profile `<profiles>/nemesis.md`** (`<profiles>` = `dir` of `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" home`: the repo's `.claude/sapu`, or its local home outside the repo) (and `.nemesis/config.yml`). It supplies the security bar, scope, surfaces, test resources, invariants, per-pass targets, filing and incident history. **If the profile is absent, stop** — do not improvise repo facts, do not test. File nothing; tell the operator to run `/sapu:init`, then halt.
 
 **Policy.** First `node "${CLAUDE_PLUGIN_ROOT}/scripts/sapu-contract.mjs" allowed nemesis` (exit 1 = stop and quote it). When its `policy` has `fileIssues: false` or `traces: "none"`, `${CLAUDE_PLUGIN_ROOT}/skills/sapu/policy.md` governs filing and every GitHub write.

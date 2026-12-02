@@ -66,6 +66,8 @@ const SETTLE = { role: "system", trigger: "settle", goal: "the payment settles",
 const APPROVE = { role: "clerk", route: "/orders/:id/approve", goal: "approve it", sources: [{ file: "src/routes/orders.js", line: 7, text: 'router.post("/orders/:id/approve"' }] };
 const J = (id: string, steps: Obj[]) => ({ id, domain: "sales", title: `Journey ${id}`, money: false, global: false, goal: "a goal", steps });
 const MAP = { roots: ["src/routes", "src/jobs"], journeys: [J("order-to-cash", [BUY, SETTLE])] };
+/** The product read a whole map owes (a seed map's is never merged). */
+const PRODUCT = { kind: "ordering portal", users: "buyers and clerks", stakes: [{ quality: "security", why: "a buyer sees its own orders only", sources: APPROVE.sources }] };
 
 /** A `gh` stub answering `gh api` from fixture dir $HX_API (tests/gh-stub.ts), never the network. */
 const ghBin = () => {
@@ -252,7 +254,7 @@ describe("argus-live seed — the seed map slot and pw source", () => {
         ["code", "files", "src"],
         ["submit", hostileMap],
         ["submit", JSON.stringify({ ...MAP, journeys: [{ ...MAP.journeys[0], seeds: [] }] })],
-        ["submit", JSON.stringify(MAP)],
+        ["submit", JSON.stringify({ ...MAP, product: PRODUCT })],
       ])
         out.push(same((await pw(t.main, [tok, ...argv], { runner, cliRunner })).out));
       return out;
@@ -319,7 +321,7 @@ describe("argus-live seed — merging", () => {
     // The seed slot returns the anchored journey and one the text names but the code does not have.
     const ghost = J("refund-flow", [{ ...BUY, route: "/refunds/new", sources: [{ file: "src/routes/orders.js", line: 5, text: 'router.post("/refunds/new"' }] }]);
     expect((await pw(t.main, [s.token, "submit", JSON.stringify({ ...MAP, journeys: [...MAP.journeys, ghost] })])).code).toBe(0);
-    expect((await pw(t.main, [plain.token, "submit", JSON.stringify({ ...MAP, journeys: [J("approve-order", [APPROVE])] })])).code).toBe(0);
+    expect((await pw(t.main, [plain.token, "submit", JSON.stringify({ ...MAP, product: PRODUCT, journeys: [J("approve-order", [APPROVE])] })])).code).toBe(0);
     expect(seedsOf(t.main, t.runId, 1)).toEqual([{ kind: "doc", ref: "docs/flows.md:1-4" }]);
     expect(seedsOf(t.main, t.runId, 2)).toEqual([]);
     await down(t.main, { runId: t.runId, graceMs: 1000 });

@@ -183,6 +183,23 @@ const reported = () => {
 describe("argus-live report", () => {
   const lines = (main: string, runId: string) => readFileSync(reportFile(main, runId), "utf8").split("\n");
 
+  it("leads with ## Product read once the map holds one: the app, its users, and how each stake stood in this run", () => {
+    const t = reported();
+    const src = [{ file: "src/a.js", line: 1, text: "a line of sixteen characters" }];
+    const product = { kind: "ordering <b>portal</b>", users: "buyers", stakes: [{ quality: "reliability", why: "orders must not be lost", sources: src }, { quality: "security", why: "a buyer sees its own", sources: src }, { quality: "performance", why: "buyers reorder daily", sources: src }] };
+    writeFileSync(join(t.main, ".argus/journeys.json"), JSON.stringify({ roots: [], dropped: [], journeys: [], product }));
+    report(t.main, { run: t.runId }, { env: ENV });
+    const l = lines(t.main, t.runId);
+    const at = l.indexOf("## Product read");
+    expect(l.filter((x) => x.startsWith("## "))[0]).toBe("## Product read");
+    expect(l.slice(at + 2, at + 6)).toEqual([
+      '- "ordering \\u003cb\\u003eportal\\u003c/b\\u003e", for "buyers" (read from the code by the map explorer; .argus/journeys.json)',
+      '- performance: "buyers reorder daily"; this run: taste feedback not judged; taste efficiency not judged; smoke run --perf has no baseline yet; gap: no instrument judged it this run',
+      '- reliability: "orders must not be lost"; this run: interrupted-flow held 0, failed 0, not-tested 0; claim-race held 0, failed 0, not-tested 0; stale-view held 0, failed 1, not-tested 0; handoff held 1, failed 0, not-tested 0',
+      '- security: "a buyer sees its own"; this run: access-boundary held 0, failed 0, not-tested 0; /sapu:nemesis never ran here; gap: no instrument judged it this run',
+    ]);
+  });
+
   it("writes .argus/reports/<runId>.md (0600) with every §19.13 section from the run's records", () => {
     const t = reported();
     expect(report(t.main, { run: t.runId }, { env: ENV })).toEqual({ code: 0, lines: [`report: ${reportFile(t.main, t.runId)}`] });

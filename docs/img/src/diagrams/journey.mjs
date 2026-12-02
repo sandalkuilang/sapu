@@ -12,7 +12,7 @@ export default {
     let s = "";
     s += card(32, 128, 856, 46, "k-blue", 12);
     s += iconTile("doc", 44, 134, "blue", 34);
-    s += text(90, 156, `${b("Reads")}  profile ${m(".claude/sapu/argus.md")} + ${m(".argus/live.json")} (the instance) + ${m(".argus/journeys.json")} (the catalog)`, "t");
+    s += text(90, 156, `${b("Reads")}  profile ${m(".claude/sapu/argus.md")} + ${m(".argus/live.json")} (the instance) + ${m(".argus/journeys.json")} (the catalog + product read)`, "t");
 
     // ---- the cycle
     const y = 196, ch = 430;

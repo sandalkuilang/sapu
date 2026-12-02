@@ -70,6 +70,8 @@ export const FINAL_KINDS = {
   discoverability: ["visible"],
   "interrupted-flow": ["count"],
   "viewport-locale": ["visible", "enabled", "layout"],
+  // The product read's security stake: what a role the permission checks forbid must not see (hidden) or change (fact-equals).
+  "access-boundary": ["hidden", "fact-equals"],
   // Spec §19.9: whatever expectation of a suite path broke is the regression candidate's final (a path holds no layout expectation: the suite runs the oracle after every step).
   regression: Object.keys(EXPECTS).filter((k) => k !== "layout" && k !== "taste"),
   taste: ["taste"],
