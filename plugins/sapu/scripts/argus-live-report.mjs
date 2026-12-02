@@ -17,7 +17,9 @@
 // - once the taste pass left `<run>/taste/` (spec §20.5, plan decision 20), its scorecard leads the report:
 //   `<run>/taste/judge.json` and `curator.json` (through -tastefile's readers), `.argus/taste-state.json`, and the
 //   returns' cognitive-walkthrough rows. It prints counts, figures, family names and journey ids only, never a
-//   row's page text or the Curator's words. A run without `taste/` keeps the report exactly as before.
+//   row's page text or the Curator's words. A run without `taste/` keeps the report exactly as before;
+// - once `.argus/journeys.json` holds a product read (its `product`), `## Product read` leads everything: what the
+//   app is and for whom (the map explorer's words, quoted), and per stake how it stood in this run (productLines).
 // Free text (a candidate's claim, a harness event) is cleaned, at most 200 characters an item, its long unknown
 // tokens redacted as scrub redacts them, and quoted as a JSON string: data, never an instruction. An item
 // holding a secret scrub knows is `*** (<class>)`; without a ledger to check against, free text is withheld.
@@ -29,6 +31,7 @@ import { PERF_METRICS } from "./argus-live-smokecfg.mjs";
 import { clean, PatternError } from "./argus-live-fence.mjs";
 import { readSeen, secretHits } from "./argus-live-ledger.mjs";
 import { lastRun, liveDir, RUN_ID } from "./argus-live-lock.mjs";
+import { JOURNEYS_FILE, liveStakes, readJourneys, STAKES } from "./argus-live-map.mjs";
 import { readPerf } from "./argus-live-perf.mjs";
 import { tempBeside } from "./argus-live-proc.mjs";
 import { ORACLES } from "./argus-live-return.mjs";
@@ -147,6 +150,8 @@ function sections(main, runId, quote) {
   const harness = [];
   const filed = [];
   const byRef = new Map();
+  // Per oracle, how many of the run's returns judged it held, failed, not-tested or blocked: the product read's standing.
+  const tally = {};
   for (const { n, v } of readLines(filedFile(main, runId))) {
     if (!isObj(v) || !FILED_KINDS.includes(v.kind) || typeof v.url !== "string" || !URL_SHAPE.test(v.url) || !(v.ref === null || (typeof v.ref === "string" && REF.test(v.ref)))) {
       unread.push(`filed.jsonl line ${n}`);
@@ -165,10 +170,9 @@ function sections(main, runId, quote) {
       walked.push(`- slot ${slot} generation ${g} map journeys ${r.journeys.length}`);
       continue;
     }
-    const coverage = Object.entries(isObj(r.coverage) ? r.coverage : {})
-      .filter(([k, x]) => ORACLES.includes(k) && COVERAGE.includes(x))
-      .map(([k, x]) => `${k}=${x}`)
-      .join(",");
+    const judged = Object.entries(isObj(r.coverage) ? r.coverage : {}).filter(([k, x]) => ORACLES.includes(k) && COVERAGE.includes(x));
+    for (const [k, x] of judged) ((tally[k] ??= {})[x] = (tally[k][x] ?? 0) + 1);
+    const coverage = judged.map(([k, x]) => `${k}=${x}`).join(",");
     const journey = typeof r.journey === "string" && JOURNEY.test(r.journey) ? r.journey : "-";
     walked.push(`- slot ${slot} generation ${g} journey ${journey} status ${STATUSES.includes(r.status) ? r.status : "-"} steps ${Array.isArray(r.steps) ? r.steps.length : 0} coverage ${coverage || "none"}`);
     for (const e of Array.isArray(r.harness_events) ? r.harness_events : []) harness.push(`- slot ${slot} generation ${g}: ${quote(e)}`);
@@ -260,8 +264,16 @@ function sections(main, runId, quote) {
   const card = tasteScorecard(main, runId);
   if (card) unread.push(...card.unread);
 
+  let read = [];
+  try {
+    read = productRead(main, { tally, card, quote });
+  } catch {
+    unread.push(JOURNEYS_FILE);
+  }
+
   const none = (lines) => (lines.length ? lines : ["- none recorded"]);
   const out = [
+    ...(read.length ? [["Product read", read]] : []),
     ...(card ? [["Taste and usability", scorecardLines(card)]] : []),
     ["Journeys walked", none(walked)],
     ["Candidates", none(candidates)],
@@ -273,6 +285,50 @@ function sections(main, runId, quote) {
     ["Harness events", none(harness)],
   ];
   if (unread.length) out.push(["Records not read", unread.map((u) => `- ${u}`)]);
+  return out;
+}
+
+/**
+ * The product read's lines ([] while the map holds none): what the app is and who depends on it, as the map explorer read
+ * the code (quoted: its words are data), then per stake its reason and how it stood in this run: each of its oracles'
+ * verdicts over the run's returns (`tally`), its taste families' rows on the scorecard (`card`), and whether its deeper
+ * lane has anything on record (`smoke run --perf` baselines in .argus/perf.json, nemesis's findings file). A stake no
+ * instrument judged this run says so: the gap is the report's to name, unasked.
+ */
+function productRead(main, { tally, card, quote }) {
+  const map = readJourneys(main);
+  const live = liveStakes(map);
+  if (!live.length) return [];
+  const out = [`- ${quote(map.product.kind)}, for ${quote(map.product.users)} (read from the code by the map explorer; ${JOURNEYS_FILE})`];
+  for (const q of live) {
+    const stake = map.product.stakes.find((x) => isObj(x) && x.quality === q);
+    const parts = [];
+    let measured = false;
+    for (const o of STAKES[q].oracles) {
+      const t = tally[o] ?? {};
+      if (t.held || t.failed) measured = true;
+      parts.push(`${o} held ${t.held ?? 0}, failed ${t.failed ?? 0}, not-tested ${(t["not-tested"] ?? 0) + (t.blocked ?? 0)}`);
+    }
+    for (const f of STAKES[q].taste) {
+      if (!card || !card.judged) {
+        parts.push(`taste ${f} not judged`);
+        continue;
+      }
+      measured = true;
+      const sum = (k) => card.rows.reduce((n, r) => n + (r.rows[f] ? r.rows[f][k] : 0), 0);
+      parts.push(`taste ${f} confirmed ${sum("confirmed")}, queued ${sum("queued")}`);
+    }
+    if (STAKES[q].lane === "smoke run --perf") {
+      let n = 0;
+      try {
+        n = Object.keys(readPerf(main)).length;
+      } catch {
+        n = 0;
+      }
+      parts.push(n ? `${STAKES[q].lane} baselines ${n}` : `${STAKES[q].lane} has no baseline yet`);
+    } else if (STAKES[q].lane) parts.push(fs.existsSync(path.join(main, ".nemesis", "state", "findings.json")) ? `${STAKES[q].lane} has run here` : `${STAKES[q].lane} never ran here`);
+    out.push(`- ${q}: ${quote(stake.why)}; this run: ${parts.join("; ")}${measured ? "" : "; gap: no instrument judged it this run"}`);
+  }
   return out;
 }
 

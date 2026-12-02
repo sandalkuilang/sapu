@@ -13,7 +13,7 @@ import { readRun, updateRun, worktreeHeadFile } from "./argus-live-run.mjs";
 import { accountOf } from "./argus-live-slots.mjs";
 
 /** The oracles a candidate may name and coverage may judge (spec §7, §10, §19.9). */
-export const ORACLES = ["handoff", "status-coherence", "dead-end", "reversal", "orphaned-work", "claim-race", "stale-view", "unreachable-step", "re-entry", "discoverability", "interrupted-flow", "viewport-locale", "regression", "taste"];
+export const ORACLES = ["handoff", "status-coherence", "dead-end", "reversal", "orphaned-work", "claim-race", "stale-view", "unreachable-step", "re-entry", "discoverability", "interrupted-flow", "viewport-locale", "access-boundary", "regression", "taste"];
 /**
  * The oracles only the lane's own pass names: a regression is decided by re-running the suite's unchanged
  * expectations (spec §19.9), a taste row by the taste pass's measurement on a second visit (spec §20.4), never by an
@@ -407,7 +407,8 @@ export function mapReturn(main, slot) {
  * holds the slot's lock) → the line to print: the JSON (at most 256 KB) validated (validateReturn),
  * written to `.argus/live/<run>/returns/<slot>.<generation>.json` (0600), the slot marked `submitted` and
  * its token retired → `submitted: slot <n> generation <g> status <s>` (enums only). A map slot's return is
- * the journey map, validated by validateMap → `submitted: slot <n> generation <g> map journeys <k>`. Errors →
+ * the journey map, validated by validateMap and, unless the slot is a seed map's, holding the product read →
+ * `submitted: slot <n> generation <g> map journeys <k>`. Errors →
  * `refused: return: <the first five>`, nothing written, the token still live. `checks` reaches validateReturn.
  * `check` (`submit --check`): the same validation, whatever the slot's mode, then `check: ok` and nothing
  * else: no file, no state, the token live, not a submission.
@@ -433,6 +434,8 @@ export function submit(main, { runId, slot, rec }, json, { checks = null, check 
   const before = prior && prior.last === "handoff" ? prior.path : [];
   const { value, errors } = map ? validateMap(obj) : validateReturn(obj, { journey: rec.journey, accounts: rec.accounts, outFiles, checks, before });
   if (errors.length) throw new Error(`refused: return: ${errors.slice(0, 5).join("; ")}`);
+  // A whole map owes the product read (a seed map's scope is too narrow for one): without it every cycle would ask for a refresh.
+  if (map && !obj.product && !fs.existsSync(path.join(liveDir(main), runId, String(slot), "seeded.json"))) throw new Error("refused: return: the map holds no product read (product: {kind, users, stakes})");
   if (check) return "check: ok";
   const dir = returnsDir(main, runId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

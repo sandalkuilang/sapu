@@ -55,8 +55,22 @@ const repoPath = (p) => typeof p === "string" && p !== "" && !path.isAbsolute(p)
 
 /** A trigger's name as a map step gives it (a key of `live.triggers`). */
 const TRIGGER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
-const MAP_KEYS = ["roots", "journeys", "notes"];
-const JOURNEY_KEYS = ["id", "domain", "title", "money", "global", "goal", "steps"];
+const MAP_KEYS = ["roots", "journeys", "notes", "product"];
+const JOURNEY_KEYS = ["id", "domain", "title", "money", "global", "goal", "steps", "stakes"];
+const PRODUCT_KEYS = ["kind", "users", "stakes"];
+const STAKE_KEYS = ["quality", "why", "sources"];
+/**
+ * The product read's qualities: what the app's users lose most when it fails them, each with what measures it in
+ * a journey cycle: the explorer's `oracles`, the taste families (`taste`) and the sapu lane that goes deeper (`lane`).
+ * The read itself is the map explorer's, from the repo's code alone: no kind of app is known here.
+ */
+export const STAKES = {
+  performance: { oracles: [], taste: ["feedback", "efficiency"], lane: "smoke run --perf" },
+  reliability: { oracles: ["interrupted-flow", "claim-race", "stale-view", "handoff"], taste: [], lane: null },
+  security: { oracles: ["access-boundary"], taste: [], lane: "/sapu:nemesis" },
+  integrity: { oracles: ["status-coherence", "reversal", "orphaned-work"], taste: [], lane: null },
+};
+const QUALITIES = Object.keys(STAKES);
 const STEP_KEYS = ["role", "route", "trigger", "goal", "claim", "creates", "sources"];
 const SOURCE_KEYS = ["file", "line", "text"];
 
@@ -67,7 +81,8 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
  * The map an explorer returns in map mode (decision 20) → `{value, errors}`: `{roots: [≤ 100 repo-relative
  * paths], journeys: [≤ 100 {id kebab-case, domain ≤ 60, title ≤ 120, money, global, goal ≤ 500, steps: [1–40
  * {role, route? (starts /, ≤ 200), trigger?, goal ≤ 500, claim?, creates?, sources: [1–10 {file, line ≥ 1, text 16–500}]}]}],
- * notes? ≤ 2000}`; every unknown key is an error, and so is a control character in a domain, title, goal or
+ * notes? ≤ 2000, product? {kind ≤ 80, users ≤ 200, stakes: [1–4 {quality (STAKES, once each), why ≤ 300, sources: [1–5 anchors]}]}}`,
+ * a journey's `stakes?` the qualities it carries (once each); every unknown key is an error, and so is a control character in a domain, title, goal or
  * the notes (the catalog prints them: no line of it can be forged). `value` is the map as given when there is none.
  */
 export function validateMap(obj) {
@@ -96,7 +111,30 @@ export function validateMap(obj) {
       fn(x, at);
     });
   const file = (v, where) => repoPath(v) || err(`${where} must be a repo-relative path (no ..)`);
+  const anchors = (v, where, max) =>
+    objects(v, where, max, 1, SOURCE_KEYS, (a, sa) => {
+      file(a.file, `${sa}.file`);
+      if (!Number.isInteger(a.line) || a.line < 1) err(`${sa}.line must be a whole number from 1`);
+      str(a.text, `${sa}.text`, 500, MIN_ANCHOR);
+    });
+  const qualities = (v, where) => {
+    const all = list(v, where, QUALITIES.length);
+    if (all.some((q, i) => !QUALITIES.includes(q) || all.indexOf(q) !== i)) err(`${where} holds ${QUALITIES.join(", ")}, once each`);
+  };
   keys(obj, MAP_KEYS, "the map");
+  if (obj.product !== undefined) {
+    if (!isObj(obj.product)) err("product must be an object");
+    else {
+      keys(obj.product, PRODUCT_KEYS, "product");
+      plain(obj.product.kind, "product.kind", 80);
+      plain(obj.product.users, "product.users", 200);
+      if (Array.isArray(obj.product.stakes)) qualities(obj.product.stakes.map((x) => (isObj(x) ? x.quality : null)), "product.stakes[].quality");
+      objects(obj.product.stakes, "product.stakes", QUALITIES.length, 1, STAKE_KEYS, (x, at) => {
+        plain(x.why, `${at}.why`, 300);
+        anchors(x.sources, `${at}.sources`, 5);
+      });
+    }
+  }
   list(obj.roots, "roots", 100).forEach((r, i) => file(r, `roots[${i}]`));
   objects(obj.journeys, "journeys", 100, 0, JOURNEY_KEYS, (j, at) => {
     if (typeof j.id !== "string" || !KEBAB.test(j.id) || j.id.length > 100) err(`${at}.id must be kebab-case`);
@@ -112,12 +150,9 @@ export function validateMap(obj) {
       plain(s.goal, `${st}.goal`, 500);
       if (s.claim !== undefined) bool(s.claim, `${st}.claim`);
       if (s.creates !== undefined) bool(s.creates, `${st}.creates`);
-      objects(s.sources, `${st}.sources`, 10, 1, SOURCE_KEYS, (a, sa) => {
-        file(a.file, `${sa}.file`);
-        if (!Number.isInteger(a.line) || a.line < 1) err(`${sa}.line must be a whole number from 1`);
-        str(a.text, `${sa}.text`, 500, MIN_ANCHOR);
-      });
+      anchors(s.sources, `${st}.sources`, 10);
     });
+    if (j.stakes !== undefined) qualities(j.stakes, `${at}.stakes`);
   });
   if (obj.notes !== undefined) plain(obj.notes, "notes", 2000);
   return { value: obj, errors };
@@ -134,6 +169,7 @@ const HISTORY = ["lastCycle", "lastHead", "filed"];
  * appended (`lastCycle: null`), every other journey and `dropped` kept. `seeds` (`[{kind, ref}]`, seedsOf: the
  * source a seed map slot read, spec §19.12) are added to each returned journey's `seeds`, once each; the
  * merge alone writes them (validateMap refuses a returned `seeds`), and a journey keeps them on a later merge.
+ * A returned `product` replaces the map's; a return without one, or a seed map's, keeps it.
  */
 export function mergeMap(prev, value, { head, seeds = [] }) {
   const before = prev ?? { journeys: [], dropped: [] };
@@ -154,7 +190,8 @@ export function mergeMap(prev, value, { head, seeds = [] }) {
   // A merge never narrows the roots: a seed map's roots cover its scope only, and the kept journeys are checked against them.
   const all = [...new Set([...(Array.isArray(before.roots) ? before.roots : []), ...(value.roots ?? [])].map((r) => String(r).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "")).filter(Boolean))];
   const roots = all.filter((r) => !all.some((o) => o !== r && under(r, o)));
-  return { ...before, head, roots, dropped: before.dropped ?? [], journeys };
+  // A returned product read replaces the old one; a map that holds none (a seed map's scope is too narrow for one) keeps it.
+  return { ...before, head, roots, dropped: before.dropped ?? [], journeys, ...(value.product && !seeds.length ? { product: value.product } : {}) };
 }
 
 /**
@@ -220,23 +257,61 @@ function occurrences(hay, needle) {
   return lines;
 }
 
+/** Why one of `sources` is no anchor at HEAD, or null; each one's `line` moved to the nearest occurrence. */
+function anchorProblem(sources, text) {
+  for (const [k, s] of sources.entries()) {
+    const j = k + 1;
+    const t = typeof s.text === "string" ? s.text : "";
+    if (t.replace(/\s/g, "").length < MIN_ANCHOR) return `anchor ${j} has fewer than ${MIN_ANCHOR} non-space characters`;
+    const content = text(s.file);
+    const at = content === null ? [] : occurrences(content, t);
+    if (!at.length) return `anchor ${j} is not in ${s.file} at HEAD`;
+    if (at.length > MAX_OCCURRENCES) return `anchor ${j} occurs ${at.length} times in ${s.file} (at most ${MAX_OCCURRENCES})`;
+    const want = Number.isInteger(s.line) ? s.line : 1;
+    s.line = at.reduce((best, l) => (Math.abs(l - want) < Math.abs(best - want) ? l : best), at[0]);
+  }
+  return null;
+}
+
+/**
+ * The map's product read as map-check keeps it → `{product, lost: [{quality, reason}]}`: a stake stays only while
+ * its quality is one of STAKES and every anchor of it is in HEAD's code (a claim about the product the code no
+ * longer shows is no claim); `product` null when the map holds no read or no stake of it stays.
+ */
+function productCheck(map, text) {
+  const p = map.product;
+  if (!isObj(p) || !Array.isArray(p.stakes)) return { product: null, lost: [] };
+  const lost = [];
+  const stakes = p.stakes.filter((x) => {
+    if (!isObj(x) || !QUALITIES.includes(x.quality)) return false;
+    const reason = anchorProblem(Array.isArray(x.sources) ? x.sources.filter(isObj) : [], text) ?? (Array.isArray(x.sources) && x.sources.length ? null : "no anchor");
+    if (reason) lost.push({ quality: x.quality, reason });
+    return !reason;
+  });
+  return { product: stakes.length ? { ...p, stakes } : null, lost };
+}
+
+/** The qualities the map's product read stakes, in STAKES' order ([] without a read). */
+export const liveStakes = (map) => QUALITIES.filter((q) => isObj(map?.product) && Array.isArray(map.product.stakes) && map.product.stakes.some((x) => isObj(x) && x.quality === q));
+
+/**
+ * The product read's lines, as `map-check` prints them ([] without one): `product: <kind>, for <users>`, then per stake
+ * `stake <quality>: <why>`.
+ */
+export function productLines(map) {
+  if (!liveStakes(map).length) return [];
+  const p = map.product;
+  return [`product: ${p.kind}, for ${p.users}`, ...p.stakes.map((x) => `stake ${x.quality}: ${x.why}`)];
+}
+
 /**
  * Why step `i` (1-based) of a journey fails map-check, or null; its anchors' `line` moved to the nearest
  * occurrence. `live` is null when there is no `.argus/live.json` (roles and triggers unchecked).
  */
 function stepProblem(step, i, { text, roots, live }) {
   const sources = step.sources ?? [];
-  for (const [k, s] of sources.entries()) {
-    const j = k + 1;
-    const t = typeof s.text === "string" ? s.text : "";
-    if (t.replace(/\s/g, "").length < MIN_ANCHOR) return `step ${i}: anchor ${j} has fewer than ${MIN_ANCHOR} non-space characters`;
-    const content = text(s.file);
-    const at = content === null ? [] : occurrences(content, t);
-    if (!at.length) return `step ${i}: anchor ${j} is not in ${s.file} at HEAD`;
-    if (at.length > MAX_OCCURRENCES) return `step ${i}: anchor ${j} occurs ${at.length} times in ${s.file} (at most ${MAX_OCCURRENCES})`;
-    const want = Number.isInteger(s.line) ? s.line : 1;
-    s.line = at.reduce((best, l) => (Math.abs(l - want) < Math.abs(best - want) ? l : best), at[0]);
-  }
+  const lost = anchorProblem(sources, text);
+  if (lost) return `step ${i}: ${lost}`;
   const inRoots = sources.filter((s) => roots.some((r) => under(s.file, r)));
   if (step.role === "system") {
     if (live && !Object.hasOwn(live.triggers, step.trigger)) return `step ${i}: trigger ${step.trigger ?? "(none)"} is not in live.triggers`;
@@ -266,12 +341,13 @@ function liveKeys(main) {
  * rolesUnchecked, newDrops}. A journey with any failing step, a later duplicate id or an id that is not
  * kebab-case leaves `journeys` for `dropped` (`{id, reason, head}`, replacing an earlier entry of that id;
  * a kept journey's old entry goes); `newDrops` are the ids not already dropped at this head. The file is
- * rewritten (anchors' lines moved). No map → nothing kept, nothing written.
+ * rewritten (anchors' lines moved). No map → nothing kept, nothing written. `stakesLost` (`[{quality, reason}]`) are
+ * the product read's stakes HEAD's code no longer anchors: they leave the read (productCheck).
  */
 export function mapCheck(main, { runner = run } = {}) {
   const live = liveKeys(main);
   const map = readJourneys(main);
-  if (!map) return { kept: [], dropped: [], rolesUnchecked: live === null, newDrops: [] };
+  if (!map) return { kept: [], dropped: [], rolesUnchecked: live === null, newDrops: [], stakesLost: [] };
   const { head, text } = atHead(main, runner);
   const roots = map.roots ?? [];
   const kept = [];
@@ -291,14 +367,16 @@ export function mapCheck(main, { runner = run } = {}) {
   const keptIds = new Set(kept.map((j) => j.id));
   const nowIds = new Set(dropped.map((d) => d.id));
   const rest = before.filter((b) => !keptIds.has(b.id) && !nowIds.has(b.id));
-  writeJourneys(main, { ...map, journeys: kept, dropped: [...rest, ...dropped.map((d) => ({ ...d, head }))] });
-  return { kept, dropped, rolesUnchecked: live === null, newDrops };
+  const { product, lost } = productCheck(map, text);
+  const { product: _was, ...others } = map;
+  writeJourneys(main, { ...others, ...(product ? { product } : {}), journeys: kept, dropped: [...rest, ...dropped.map((d) => ({ ...d, head }))] });
+  return { kept, dropped, rolesUnchecked: live === null, newDrops, stakesLost: lost };
 }
 
 /**
  * Why the map wants a refresh (spec §6) → [] or reasons, in this order: `no map` (alone); files under
  * `roots` added, deleted or renamed since `head`; a momus report newer than `head`'s commit; `head` no
- * longer in HEAD's history; journeys `newDrops` (mapCheck's) dropped anew.
+ * longer in HEAD's history; journeys `newDrops` (mapCheck's) dropped anew; `no product read` (the map holds none).
  */
 export function refreshReasons(main, { newDrops = [], runner = run } = {}) {
   const map = readJourneys(main);
@@ -323,6 +401,8 @@ export function refreshReasons(main, { newDrops = [], runner = run } = {}) {
   }
   if (!inHistory) out.push("the map's head is no longer in the history");
   if (newDrops.length) out.push(`new drops: ${newDrops.join(",")}`);
+  // A map from before the product read, or one whose every stake lost its anchors: the map explorer reads the product anew.
+  if (!liveStakes(map).length) out.push("no product read");
   return out;
 }
 
@@ -340,19 +420,20 @@ function newestMomus(main) {
 
 /**
  * The catalog (spec §6 "Catalog output"): per domain (sorted) `<domain>:` and per journey `  <id> — <title>
- * — <role> → <role> …[ money][ global][ seeded] — last cycle <n|never>, filed <k>` (`seeded`: a seed map slot
+ * — <role> → <role> …[ money][ global][ seeded][ <stake>…] — last cycle <n|never>, filed <k>` (`seeded`: a seed map slot
  * returned it, spec §19.12; the role chain with repeats in a row said once), then `dropped:` and `  <id>: <reason>` per dropped journey. No map → [].
  */
 export function catalog(main) {
   const map = readJourneys(main);
   if (!map) return [];
   const out = [];
+  const live = liveStakes(map);
   const domains = [...new Set(map.journeys.map((j) => String(j.domain ?? "(no domain)")))].sort();
   for (const d of domains) {
     out.push(`${d}:`);
     for (const j of map.journeys.filter((x) => String(x.domain ?? "(no domain)") === d)) {
       const chain = j.steps.map((s) => s.role).filter((r, i, all) => i === 0 || r !== all[i - 1]);
-      const flags = `${j.money ? " money" : ""}${j.global ? " global" : ""}${Array.isArray(j.seeds) && j.seeds.length ? " seeded" : ""}`;
+      const flags = `${j.money ? " money" : ""}${j.global ? " global" : ""}${Array.isArray(j.seeds) && j.seeds.length ? " seeded" : ""}${carried(j, live).map((q) => ` ${q}`).join("")}`;
       const last = Number.isInteger(j.lastCycle) ? j.lastCycle : "never";
       out.push(`  ${j.id} — ${j.title ?? j.id} — ${chain.join(" → ")}${flags} — last cycle ${last}, filed ${Array.isArray(j.filed) ? j.filed.length : 0}`);
     }
@@ -369,12 +450,16 @@ const MAX_PARALLEL = 2;
  * A journey's SELECT score (spec §6, decision 22; spec §20.4): `cycles_since_visit × exposure × taste × (1 +
  * commits)`, with `cycles_since_visit = cycle − lastCycle` (`cycle` when never visited) and at least 1, exposure 2
  * for a money journey, doubled again when the momus report flagged it (`flagged`, ids), `taste` its taste factor
- * (tasteFactor; 1 when not given), `commits` the commits touching its anchor files since its last visit.
+ * (tasteFactor; 1 when not given), `commits` the commits touching its anchor files since its last visit; half as much
+ * again per stake of the product read (`stakes`, its live qualities) the journey carries.
  */
-export function score(j, { cycle, flagged = [], commits = 0, taste = 1 }) {
+export function score(j, { cycle, flagged = [], commits = 0, taste = 1, stakes = [] }) {
   const since = Math.max(1, cycle - (Number.isInteger(j.lastCycle) ? j.lastCycle : 0));
-  return since * (j.money ? 2 : 1) * (flagged.includes(j.id) ? 2 : 1) * taste * (1 + commits);
+  return since * (j.money ? 2 : 1) * (flagged.includes(j.id) ? 2 : 1) * (1 + 0.5 * carried(j, stakes).length) * taste * (1 + commits);
 }
+
+/** The stakes journey `j` carries among `live` (the product read's qualities), in `live`'s order. */
+const carried = (j, live) => live.filter((q) => Array.isArray(j.stakes) && j.stakes.includes(q));
 
 /** A confirmed taste row's weight in its journey's debt (phase 7 decision 18): S1 weighs as S2. */
 /**
@@ -510,7 +595,7 @@ function allocate(j, roles, used) {
 /**
  * SELECT (spec §6, decision 22): the map's journeys scored (score, with each one's tasteFactor from taste-state.json
  * and taste.json's accept rows) and taken in rank order (score, then id),
- * or in the order of `ids` when given → `{picks: [{id, score, accounts}], waits: [{id, score, why}], displaced:
+ * or in the order of `ids` when given → `{picks: [{id, score, accounts, stakes?}] (`stakes`: the product read's it carries), waits: [{id, score, why}], displaced:
  * [{id, score}]}`. A global journey first is selected alone (the rest wait: `global journey selected alone`);
  * a later one waits (`a global journey waits for a cycle of its own`); otherwise up to
  * `limits.max_parallel_journeys` (default 2) journeys (`limit <max> reached`), each with accounts no other
@@ -521,7 +606,8 @@ export function selectJourneys(main, { cycle, flagged = [], ids = null, runner =
   const { roles, max } = selectRoles(main);
   const map = readJourneys(main);
   const t = selectTaste(main);
-  const all = (map ? map.journeys : []).map((j) => ({ j, score: score(j, { cycle, flagged, commits: commitsSince(main, j, runner), taste: t.off ? 1 : tasteFactor(t.state, j.id, t.accept) }) }));
+  const stakes = liveStakes(map);
+  const all = (map ? map.journeys : []).map((j) => ({ j, score: score(j, { cycle, flagged, stakes, commits: commitsSince(main, j, runner), taste: t.off ? 1 : tasteFactor(t.state, j.id, t.accept) }) }));
   const ranked = [...all].sort((a, b) => b.score - a.score || (a.j.id < b.j.id ? -1 : a.j.id > b.j.id ? 1 : 0));
   const pass = (list) => {
     const picks = [];
@@ -537,7 +623,8 @@ export function selectJourneys(main, { cycle, flagged = [], ids = null, runner =
         const a = allocate(j, roles, used);
         if (a.role) wait(`no free account for ${a.role}`);
         else {
-          picks.push({ id: j.id, score: s, accounts: a.accounts });
+          const mine = carried(j, stakes);
+          picks.push({ id: j.id, score: s, accounts: a.accounts, ...(mine.length ? { stakes: mine } : {}) });
           alone = Boolean(j.global);
         }
       }

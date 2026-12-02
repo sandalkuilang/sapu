@@ -177,7 +177,7 @@ import { classify } from "./argus-live-classes.mjs";
 import { showDashboard } from "./argus-live-cli.mjs";
 import { loadLive } from "./argus-live-config.mjs";
 import { drift } from "./argus-live-drift.mjs";
-import { catalog, mapCheck, mergeMap, readJourneys, refreshReasons, selectJourneys, visitJourney, writeJourneys } from "./argus-live-map.mjs";
+import { catalog, mapCheck, mergeMap, productLines, readJourneys, refreshReasons, selectJourneys, visitJourney, writeJourneys } from "./argus-live-map.mjs";
 import { smokeHeal } from "./argus-live-heal.mjs";
 import { configProblems, guardsEnvFile, renewRun, status, statusJson, up, upMap } from "./argus-live-instance.mjs";
 import { liveDir, readLock } from "./argus-live-lock.mjs";
@@ -619,6 +619,8 @@ try {
     print(`catalog: ${r.kept.length} journeys, ${(readJourneys(main)?.dropped ?? []).length} dropped${r.rolesUnchecked ? ", roles unchecked" : ""}`);
     const why = refreshReasons(main, { newDrops: r.newDrops });
     print(`refresh: ${why.length ? why.join("; ") : "none"}`);
+    for (const l of r.stakesLost) print(`stake ${l.quality} left the product read: ${l.reason}`);
+    for (const line of productLines(readJourneys(main))) print(line);
     if (args[0] === "--list") for (const line of catalog(main)) print(line);
     if (!r.kept.length) throw new Error("refused: no journey is selectable");
   } else if (cmd === "select") {
@@ -632,7 +634,7 @@ try {
     if (opts.cycle === undefined) throw new Error(`refused: ${usage}`);
     const r = selectJourneys(main, { cycle: opts.cycle, flagged: opts["--flagged"] ?? [], ids: opts["--ids"] ?? null });
     const list = (accounts) => Object.entries(accounts).map(([a, u]) => (u === null ? a : `${a}=${u}`)).join(",");
-    for (const p of r.picks) print(`select ${p.id} score ${p.score} accounts ${list(p.accounts)}`);
+    for (const p of r.picks) print(`select ${p.id} score ${p.score} accounts ${list(p.accounts)}${p.stakes ? ` stakes ${p.stakes.join(",")}` : ""}`);
     for (const w of r.waits) print(`wait ${w.id} score ${w.score} (${w.why})`);
     for (const d of r.displaced) print(`displaced ${d.id} score ${d.score}`);
     for (const w of r.warnings) print(w);

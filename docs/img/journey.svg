@@ -52,7 +52,7 @@
   <rect x="32" y="128" width="856" height="46" rx="12" class="k-blue" />
   <rect x="44" y="134" width="34" height="34" rx="9.5625" class="tile-blue"/>
   <g transform="translate(50.375,140.375) scale(0.8854166666666667)"><path d="M7 3h7l4.5 4.5V21H7z M14 3v4.5h4.5 M10 12h5.5 M10 16h5.5" class="ico s-blue"/></g>
-  <text x="90" y="156" class="t"><tspan class="tb">Reads</tspan>  profile <tspan class="mono">.claude/sapu/argus.md</tspan> + <tspan class="mono">.argus/live.json</tspan> (the instance) + <tspan class="mono">.argus/journeys.json</tspan> (the catalog)</text>
+  <text x="90" y="156" class="t"><tspan class="tb">Reads</tspan>  profile <tspan class="mono">.claude/sapu/argus.md</tspan> + <tspan class="mono">.argus/live.json</tspan> (the instance) + <tspan class="mono">.argus/journeys.json</tspan> (the catalog + product read)</text>
   <rect x="32" y="196" width="856" height="430" rx="14" class="card" filter="url(#sh)"/>
   <rect x="48" y="212" width="36" height="36" rx="10.125" fill="url(#brand)"/>
   <g transform="translate(54.75,218.75) scale(0.9375)"><path d="M20 12a8 8 0 1 1-2.4-5.7 M20 4v4.5h-4.5" class="ico ico-w"/></g>
