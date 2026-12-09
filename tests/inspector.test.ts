@@ -61,7 +61,7 @@ const base = (over: Out = {}) => ({ main: MAIN, pluginRoot: PLUGIN, contract: CO
 const MODELS: Record<string, [string, string]> = {
   momus: ["opus", "high"],
   argus: ["sonnet", "high"],
-  nemesis: ["fable", "high"],
+  nemesis: ["opus", "high"],
   team: ["opus", "medium"],
 };
 
