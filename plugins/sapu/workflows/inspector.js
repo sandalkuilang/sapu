@@ -26,12 +26,12 @@
 
 export const meta = {
   name: 'inspector',
-  description: 'sapu v2.36.9 — sequence momus -> argus -> nemesis release-readiness and security sweep of the current repo (each phase held to its profile\'s security bar and the contract\'s securityEpic), each phase on its own model/effort, one combined result at the end',
+  description: 'sapu v2.36.10 — sequence momus -> argus -> nemesis release-readiness and security sweep of the current repo (each phase held to its profile\'s security bar and the contract\'s securityEpic), each phase on its own model/effort, one combined result at the end',
   whenToUse: 'Only from the inspector skill (skills/inspector/SKILL.md), with the output of sapu-contract.mjs wave-args.',
   phases: [
     { title: 'Momus', detail: 'release-readiness checklist baseline (A-I)', model: 'opus' },
     { title: 'Argus', detail: 'continuous QA hunt on the clean baseline', model: 'sonnet' },
-    { title: 'Nemesis', detail: 'red-team pass, most aggressive, runs last', model: 'fable' },
+    { title: 'Nemesis', detail: 'red-team pass, most aggressive, runs last', model: 'opus' },
     { title: 'Team', detail: 'scoped software-development team review (only when a scope is given)', model: 'opus' },
   ],
 }
@@ -41,7 +41,7 @@ export const meta = {
 const MODELS = {
   momus: ['opus', 'high'],
   argus: ['sonnet', 'high'],
-  nemesis: ['fable', 'high'],
+  nemesis: ['opus', 'high'],
   team: ['opus', 'medium'],
 }
 
