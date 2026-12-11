@@ -185,7 +185,7 @@ import { perfIssue, perfRebaseline } from "./argus-live-perf.mjs";
 import { redact, run } from "./argus-live-proc.mjs";
 import { smokePropose, smokeWorkflow } from "./argus-live-propose.mjs";
 import { serveProxy } from "./argus-live-proxy.mjs";
-import { pw } from "./argus-live-pw.mjs";
+import { pw, pwVerb } from "./argus-live-pw.mjs";
 import { report } from "./argus-live-report.mjs";
 import { minimize, redTestFile, savedValues } from "./argus-live-minimize.mjs";
 import { DEADLINE_EXIT, apiLevelHint, deadlineRefusal, repro, runOnce } from "./argus-live-repro.mjs";
@@ -194,13 +194,14 @@ import { browserHome, down, logsDir, readRun, reap, recordedSecrets } from "./ar
 import { scrub } from "./argus-live-scrub.mjs";
 import { seed, seedsOf } from "./argus-live-seed.mjs";
 import { drainSessions } from "./argus-live-session.mjs";
-import { handoffSlot, mintMapSlot, mintSlot, parseAccounts } from "./argus-live-slots.mjs";
+import { handoffSlot, mintMapSlot, mintSlot, parseAccounts, tokenSlot } from "./argus-live-slots.mjs";
 import { smokeRun } from "./argus-live-smoke.mjs";
 import { smokeAdmit, smokeCheck, smokePlan, smokeRetire } from "./argus-live-suite.mjs";
 import { claimWatch, noteDashboard, releaseWatch } from "./argus-live-watch.mjs";
 import { tasteAccept, tasteCurator, tasteFile } from "./argus-live-tastefile.mjs";
 import { loadTaste, PASS_OFF, TASTE_FILE, tasteOff } from "./argus-live-tastecfg.mjs";
 import { tasteConfirm, tasteJudge } from "./argus-live-tastejudge.mjs";
+import { commandTimer, readTimes, timeSummary } from "./argus-live-timing.mjs";
 import { findMain, loadContract, needsOwnerLabel, resolvePolicy } from "./sapu-contract.mjs";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -212,10 +213,14 @@ if (!main) {
 // The env_file's values now, and as `up` read them (recorded in run.json): an edited env_file unmasks neither.
 const live = loadLive(main);
 const secrets = { ...recordedSecrets(main, live.config), ...live.secrets };
-const print = (line) => process.stdout.write(`${redact(line, secrets)}\n`);
+// The command's row in the run's timing, noted as it exits, whatever the exit.
+const timer = commandTimer(main, cmd, args);
+process.on("exit", timer.end);
+const put = (line) => process.stdout.write(timer.printed(`${line}\n`));
+const print = (line) => put(redact(line, secrets));
 // Lines already masked where they were made (pw's fence) or holding no secret (a slot's token, ids):
 // masking them again would cut a token or a fence's nonce wherever a short secret value happens to occur.
-const printMasked = (line) => process.stdout.write(`${line}\n`);
+const printMasked = put;
 const usage = "usage: argus-live.mjs up [--fresh|--map] | check | show [--follow] | renew | down | status [--json] | slot <n> --journey <id> --accounts <list> | slot <n> --handoff | slot <n> --map [--seed] | pw <token> … | intake <n> | repro <slot>.<generation>.<k> [--once|--minimize|--test|--saved] | classify --oracle <o> [--money] [--stock] [--moved-twice] [--acted-on] [--rule] [--class <implicit|derived|bar>] [--cost] | scrub (--run <runId> | --ref <slot>.<generation>.<k> | both) --title <t> --body <file> [--attach <png>…] [--create [--label <l>…] | --comment <n>] | map-check [--list|--merge <slot>] | select --cycle <n> [--flagged <id>,…] [--ids <id>,…] | visit <journeyId> --cycle <n> [--filed <url>…] | drift --doc <file>:<a>-<b> --code <file>:<a>-<b> [--code …] | smoke plan | smoke admit <slot>.<generation> | smoke run [--ids <id>,…] [--slot <n>] [--perf] [--seed <n>] | smoke heal <slot>.<generation> | smoke propose [--dry-run] | smoke check | smoke ci [--run <id>] | smoke baseline --from-run <id> [--ids …] [--known] | smoke perf (--issue|--rebaseline) <id> | smoke retire <id> | smoke workflow | seed (--issue <n>|--doc <file>:<a>-<b>) | report [--run <runId>] | taste judge [--run <runId>] | taste confirm <row> | taste file [--run <runId>] | taste curator <file> | taste accept <rule> <key>";
 /** classify's flags → classify's facts. */
 const CLASSIFY_FLAGS = { "--money": "money", "--stock": "stock", "--moved-twice": "movedTwice", "--acted-on": "actedOn", "--rule": "rule", "--cost": "cost" };
@@ -523,8 +528,10 @@ try {
   else if (cmd === "proxy" && args.length === 1) await serveProxy(main, args[0]);
   else if (cmd === "pw") {
     // The explorer's call: its lines (every page byte already fenced and masked), exit 0, 1 or 2 (decision 20).
+    const at = timer.slot(() => tokenSlot(main, args[0])); // before the call: a submit retires its token
     const r = await pw(main, args);
     for (const line of r.out) printMasked(line);
+    timer.call(at, pwVerb(args), r);
     process.exit(r.code);
   } else if (cmd === "slot" && args.length >= 2) {
     const n = /^[1-9][0-9]?$/.test(args[0]) ? Number(args[0]) : NaN;
@@ -703,6 +710,9 @@ try {
       const { report } = await down(main, { runId: lock.runId, secrets, drain: (records, o) => drainSessions(main, lock.runId, records, o) });
       for (const line of report) print(line);
       print(`cycle ${lock.runId} is down`);
+      timer.end(0);
+      const time = timeSummary(readTimes(main, lock.runId));
+      if (time) print(`time=${time}`);
     }
   } else if (cmd === "smoke" || cmd === "seed" || cmd === "report" || cmd === "taste") {
     const r = await laneCommand(cmd, args);

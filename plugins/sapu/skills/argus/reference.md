@@ -284,7 +284,7 @@ On a dedup match whose `issue-trust` passed: **comment the new reproduction path
 
 **`run.log` format**, date prefix included:
 `<date> cycle=<id> mode=<live|static> focus=<area> candidates=N confirmed=N declined=N dropped_on_minimize=K filed=N issues=#a,#b referred=N fraud=<surface>:<schemes>/<theft_blocked>/<concealment_blocked> negatives=<control>@<locator>[live|test|read] method=...`
-A journey cycle's line: `mode=live focus=journey:<ids> … fraud=-` (journeys.md: it owes no fraud pass).
+A journey cycle's line: `mode=live focus=journey:<ids> … fraud=- time=…` (journeys.md: it owes no fraud pass).
 
 **Recovery if state looks stale:** re-derive `fingerprints.json` from the argus-labelled issues (`gh issue list --state all --label argus --json number,author`, each read through `sapu-contract.mjs issue-trust <n> --text`; exit 1 = not argus's own, skip it) when state is missing but argus-labelled issues exist; none exist = a genuine first run. Start `coverage.json` fresh only for the missing areas. Don't rewrite history you can still read.
 

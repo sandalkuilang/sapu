@@ -25,6 +25,7 @@ import { CAP_BYTES, configuredUser, keepDrain, maskSecrets, sessionDriver } from
 import { readSlotState, slotLockWaitMs, withSlotLock, writeSlotState } from "./argus-live-slots.mjs";
 import { CLICKS, parseRepro, provingExpect, stepCode, substitute, suiteAccounts } from "./argus-live-steps.mjs";
 import { targetCode } from "./argus-live-targets.mjs";
+import { noteTime } from "./argus-live-timing.mjs";
 
 /** What a failed expectation may say it observed (decision 8): enums and integers only. */
 const OBSERVED = /^(absent|hidden|visible|disabled|differs|errors:\d+|count:\d+|violations:\d+)$/;
@@ -517,6 +518,7 @@ export async function runOnce(main, ref, { list = null, i = null, path: smoke = 
     await closeRun({ main, runId, drivers, js, runner, cliRunner });
     try {
       result.ms = Date.now() - started;
+      noteTime(main, runId, { k: "run", of: smoke ? smoke.id : ref, i: n, ms: result.ms, code: result.exit });
       result.saved = Object.fromEntries(Object.entries(result.saved).map(([k, v]) => [k, clean(String(v), { secrets })]));
       if (rdir && tracesBefore) {
         const now = filesUnder(path.join(rdir, "out", "traces"));

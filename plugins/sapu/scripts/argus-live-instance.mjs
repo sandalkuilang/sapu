@@ -5,7 +5,7 @@
 // the worktree, HOME and environment, setup, start and health, the store phase) live in
 // argus-live-start.mjs. The lane's modules, each importing only modules named before it (the leaves below
 // import none, and any module may import them): argus-live-proc.mjs (processes) → -config.mjs (the
-// configuration) → -smokecfg.mjs (`.argus/smoke.json`) and -lock.mjs (lock, live log) → -endpoints.mjs (endpoint comparison) and -watch.mjs (the watcher's record) → -dockerproxy.mjs
+// configuration) → -smokecfg.mjs (`.argus/smoke.json`) and -lock.mjs (lock, live log) → -timing.mjs (where the time goes), -endpoints.mjs (endpoint comparison) and -watch.mjs (the watcher's record) → -dockerproxy.mjs
 // (the run's Docker socket proxy) → -docker.mjs (Compose, the runtime gate), -egress.mjs (the egress check) and -cli.mjs (the browser CLI's calls and sessions) →
 // -run.mjs (run.json, teardown) → -browser.mjs, -proxy.mjs, -hooks.mjs, -start.mjs, -map.mjs, -drift.mjs,
 // -seed.mjs (seeds from issues and docs) and -ledger.mjs (the secret ledger) → -slots.mjs (after -browser.mjs),
@@ -46,6 +46,7 @@ import { membersOf, processTable, redact, run, runAsync, runPids, sameGroup, sam
 import { browserHome, down, guarded, logsDir, readRun, recover, replayStop, startReaper, updateRun, worktreeHeadFile, writeRunFiles } from "./argus-live-run.mjs";
 import { drainSessions } from "./argus-live-session.mjs";
 import { allocatePorts, bringUpRest, bringUpStore, instanceEnv, makeHome, makeWorktree, runSetup } from "./argus-live-start.mjs";
+import { lapLog } from "./argus-live-timing.mjs";
 import { loadContract, protectedDatabases } from "./sapu-contract.mjs";
 import { compileRules } from "./sapu-guard.mjs";
 
@@ -106,7 +107,7 @@ function contractOf(main) {
  * check waitHealth runs between tries, `fullEgress` step 8's five samples, which also expect a listener
  * on base_url's port when it is one of the run's and no Compose service publishes it (`composePorts`).
  */
-function runContext({ main, runId, x, env, worktree, home, ports, secrets, contract, groups, stops, deadline, composeServices, composePorts = [], runner, lookup, upstream = null }) {
+function runContext({ main, runId, x, env, worktree, home, ports, secrets, contract, groups, stops, deadline, composeServices, composePorts = [], runner, lookup, upstream = null, lap = null }) {
   const allowed = egressAllowed({ config: x, env, ports });
   let port = NaN;
   try {
@@ -132,7 +133,7 @@ function runContext({ main, runId, x, env, worktree, home, ports, secrets, contr
     composeServices,
     lookup,
     upstream,
-    ports,
+    ports, lap,
     egress: () => egress(1),
     fullEgress: () => egress(5, expectListen),
   };
@@ -316,7 +317,7 @@ export async function up(main, { fresh = false, runner = run, lookup = defaultLo
     throw atStep(e, "1 lock");
   }
   const runId = lock.runId;
-  const log = runLog(main, runId, "up.log", secrets, say);
+  const log = lapLog(main, runId, "up", runLog(main, runId, "up.log", secrets, say));
   const state = { runId, instanceId: null, worktree: null, home: null, ports: {}, upstream: {}, origins: [], baseUrl: null, env: null, since: null, events: null, digest, composeServices: [], composePorts: [] };
   // Only the first write creates run.json: a later one finding it gone means a `down` removed it. Each
   // writes up's own keys only (upOwned), merged over the record as it stands.
@@ -400,7 +401,7 @@ export async function up(main, { fresh = false, runner = run, lookup = defaultLo
     save();
     state.worktreeHead = recordWorktreeHead(main, runId, state.worktree, runner);
     save();
-    await runSetup(state.worktree, x, state.env, { main, secrets, deadline: lock.deadline, groups: state.groups, keep: path.join(logsDir(main, runId), "setup") });
+    await runSetup(state.worktree, x, state.env, { main, secrets, deadline: lock.deadline, groups: state.groups, keep: path.join(logsDir(main, runId), "setup"), lap: log.lap });
     log(`step 4 worktree: ${state.worktree}; setup ${(x.setup ?? []).length} command(s)`);
 
     step = "5 Compose";
@@ -410,7 +411,7 @@ export async function up(main, { fresh = false, runner = run, lookup = defaultLo
     save();
     log(`step 5 Compose: ${state.composeServices.length ? `services ${state.composeServices.join(", ")}` : "no Compose file"}`);
 
-    const ctx = runContext({ main, runId, x, env: state.env, worktree: state.worktree, home: state.home, ports, secrets, contract, groups: state.groups, stops: state.stops, deadline: lock.deadline, composeServices: state.composeServices, composePorts: state.composePorts, runner, lookup, upstream: state.upstream });
+    const ctx = runContext({ main, runId, x, env: state.env, worktree: state.worktree, home: state.home, ports, secrets, contract, groups: state.groups, stops: state.stops, deadline: lock.deadline, composeServices: state.composeServices, composePorts: state.composePorts, runner, lookup, upstream: state.upstream, lap: log.lap });
     step = "6 store";
     await bringUpStore(ctx);
     log(`step 6 store: ${x.start.filter((e) => e.phase === "store").map((e) => e.name).join(", ") || "no store entry"} healthy; store_check printed ${x.store}; reset done${x.seed_check ? "; seed_check passed" : ""}`);
@@ -440,6 +441,7 @@ export async function up(main, { fresh = false, runner = run, lookup = defaultLo
     log(`step 11 run files: instance ${state.instanceId}; base_url ${x.base_url}; reaper ${state.reaper}`);
     return summaryOf(lock, state);
   } catch (e) {
+    log.lap(`${step} failed`);
     log(`step ${step}: ${e.message}`);
     await tearDown(main, state, { secrets, runner, log });
     throw atStep(e, step);
@@ -528,7 +530,7 @@ function current(main) {
 export async function upFresh(main, { runner = run, lookup = defaultLookup, say = () => {} } = {}) {
   const { lock, rec, config, secrets } = current(main);
   const runId = lock.runId;
-  const log = runLog(main, runId, "up.log", secrets, say);
+  const log = lapLog(main, runId, "fresh", runLog(main, runId, "up.log", secrets, say));
   const state = upOwned(rec);
   const save = () => writeRunFiles(main, upOwned(state), { runner, secrets, create: false });
   // Setup groups (a daemon a setup left), the events follower and the run's own helpers (`internal`:
@@ -573,7 +575,7 @@ export async function upFresh(main, { runner = run, lookup = defaultLookup, say 
     log("fresh: every start entry stopped");
     const contract = contractOf(main);
     const x = expandConfig(config, { ports: { ...rec.ports }, secrets });
-    const ctx = runContext({ main, runId, x, env: rec.env, worktree: rec.worktree, home: rec.home, ports: rec.ports, secrets, contract, groups: state.groups, stops: state.stops, deadline: lock.deadline, composeServices: rec.composeServices ?? [], composePorts: rec.composePorts ?? [], runner, lookup, upstream: (state.upstream = { ...(rec.upstream ?? {}) }) });
+    const ctx = runContext({ main, runId, x, env: rec.env, worktree: rec.worktree, home: rec.home, ports: rec.ports, secrets, contract, groups: state.groups, stops: state.stops, deadline: lock.deadline, composeServices: rec.composeServices ?? [], composePorts: rec.composePorts ?? [], runner, lookup, upstream: (state.upstream = { ...(rec.upstream ?? {}) }), lap: log.lap });
     step = "fresh: store";
     await bringUpStore(ctx);
     step = "fresh: start";

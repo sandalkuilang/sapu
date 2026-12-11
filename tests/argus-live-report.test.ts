@@ -13,6 +13,8 @@ import { report } from "../plugins/sapu/scripts/argus-live-report.mjs";
 // @ts-expect-error — plain ESM script without types
 import { apiLevelHint } from "../plugins/sapu/scripts/argus-live-repro.mjs";
 // @ts-expect-error — plain ESM script without types
+import { readTimes, timeLines, timeSummary } from "../plugins/sapu/scripts/argus-live-timing.mjs";
+// @ts-expect-error — plain ESM script without types
 import { down, writeRunFiles } from "../plugins/sapu/scripts/argus-live-run.mjs";
 // @ts-expect-error — plain ESM script without types
 import { filedFile, scrub } from "../plugins/sapu/scripts/argus-live-scrub.mjs";
@@ -308,6 +310,80 @@ describe("argus-live report", () => {
       expect([x.status, x.stdout, x.stderr], args.join(" ")).toEqual([1, "", err]);
     }
   }, 30_000);
+});
+
+describe("argus-live timing — where a cycle's time and an explorer's calls go", () => {
+  const T = 1_700_000_000_000;
+  /** `up` 10 s, a 60 s walk of slot 2 (three calls), 10 s of nothing, a two-run repro 40 s with one restart, `down` 5 s. */
+  const ROWS = [
+    { t: T + 4_000, k: "up", step: "setup", ms: 4_000 },
+    { t: T + 10_000, k: "up", step: "logins", ms: 6_000 },
+    { t: T + 10_000, p: "up", k: "cmd", ms: 10_000, code: 0, out: 900 },
+    { t: T + 14_000, k: "pw", slot: 2, gen: 1, verb: "goto", ms: 4_000, code: 0, out: 1_000, cut: 0, said: null, cli: 3, cliMs: 3_000, observeMs: 1_000, recordMs: 500 },
+    { t: T + 40_000, k: "pw", slot: 2, gen: 1, verb: "snapshot", ms: 2_000, code: 0, out: 5_000, cut: 0, said: null, cli: 3, cliMs: 1_500, observeMs: 500, recordMs: 0 },
+    { t: T + 70_000, k: "pw", slot: 2, gen: 1, verb: "find", ms: 6_000, code: 1, out: 60, cut: 0, said: "LOOP", cli: 0, cliMs: 0, observeMs: 0, recordMs: 0 },
+    { t: T + 95_000, p: "repro", k: "fresh", step: "stop", ms: 5_000 },
+    { t: T + 100_000, p: "repro", k: "fresh", step: "egress", ms: 1_000 },
+    { t: T + 100_000, p: "repro", k: "run", of: "2.1.1", i: 1, ms: 20_000, code: 3 },
+    { t: T + 120_000, p: "repro", k: "run", of: "2.1.1", i: 2, ms: 20_000, code: 3 },
+    { t: T + 120_000, p: "repro", k: "cmd", ms: 40_000, code: 3, out: 700 },
+    { t: T + 125_000, p: "down", k: "cmd", ms: 5_000, code: 0, out: 80 },
+  ];
+
+  it("the report's table and the one-line summary add up, an explorer's thinking told from the wrapper's time", () => {
+    const t = cycle();
+    expect(readTimes(t.main, t.runId)).toEqual([]);
+    expect(timeSummary([])).toBe(null);
+    t.jsonl("logs/timing.jsonl", ROWS);
+    expect(readTimes(t.main, t.runId)).toEqual(ROWS);
+    expect(timeSummary(ROWS)).toBe("total:125s,up:10s,walk:60s,repro:40s,down:5s,between:10s");
+    const l = timeLines(ROWS);
+    for (const want of [
+      "| up | 1 | 10 s | setup 4.0 s, logins 6.0 s |",
+      "| walk | 1 | 60 s | 2.1 60 s |",
+      "| repro | 1 | 40 s | 2 run(s): 20 s, 20 s; 1 restart(s) 6.0 s (stop 5.0 s, egress 1.0 s) |",
+      "| whole cycle | - | 125 s | - |",
+      // Three calls, 12 s of them in the wrapper; the snapshot over 4 KB, the find right after it; the LOOP refused.
+      "| 2.1 | 60 s | 12 s | 4.5 s (6) | 1.5 s | 0.5 s | 3 | 2020 B | 5000 B | 1 | 1 | 1 |",
+      "- 2.1 calls: find 1 (6.0 s each), goto 1 (4.0 s each), snapshot 1 (2.0 s each)",
+      "- 2.1 stopped by: LOOP 1",
+    ])
+      expect(l, want).toContain(want);
+    report(t.main, { run: t.runId }, { env: ENV });
+    const md = readFileSync(reportFile(t.main, t.runId), "utf8").split("\n");
+    expect(md).toContain("## Time and calls");
+    expect(md).toContain("| walk | 1 | 60 s | 2.1 60 s |");
+  });
+
+  it("a malformed or hostile row is left out, never shown", () => {
+    const t = cycle();
+    t.jsonl("logs/timing.jsonl", [ROWS[2], { ...ROWS[3], verb: "<img src=x>" }, { ...ROWS[3], slot: "2" }, { t: T, ms: -1, k: "cmd", p: "up" }, { t: T, ms: 1, k: "nope" }, null, 7]);
+    expect(readTimes(t.main, t.runId)).toEqual([ROWS[2]]);
+  });
+
+  it("argus-live.mjs records its own command, never an argument, and down prints the cycle's time last", () => {
+    const t = cycle();
+    const secret = longSecret(16, "typed");
+    const cli = (...args: string[]) => spawnSync(process.execPath, [ARGUS_LIVE, ...args], { cwd: t.main, encoding: "utf8", env: { ...process.env, ...ENV } });
+    expect(cli("intake", "9").status).not.toBe(0);
+    cli("pw", "no-such-token", "buyer", "login", "a@example.test", secret);
+    cli("status");
+    const d = cli("down");
+    expect(d.status, d.stderr).toBe(0);
+    expect(d.stdout.trimEnd().split("\n").at(-1)).toMatch(/^time=total:\d+s,intake:\d+s,down:\d+s,between:\d+s$/);
+    const text = readFileSync(join(t.runDir, "logs/timing.jsonl"), "utf8");
+    expect(text).not.toContain(secret);
+    expect(text.trim().split("\n").map((x) => JSON.parse(x)).map((r) => [r.k, r.p])).toEqual([["cmd", "intake"], ["cmd", "down"]]);
+    expect(statSync(join(t.runDir, "logs/timing.jsonl")).mode & 0o777).toBe(0o600);
+  }, 60_000);
+  it("an up that another cycle's lock refused is no part of that cycle, and a smoke admit is a phase of its own", () => {
+    const t = cycle();
+    const cli = (...args: string[]) => spawnSync(process.execPath, [ARGUS_LIVE, ...args], { cwd: t.main, encoding: "utf8", env: { ...process.env, ...ENV } });
+    expect(cli("up").status).not.toBe(0);
+    expect(readTimes(t.main, t.runId)).toEqual([]);
+    cli("smoke", "admit", "9.1");
+    expect(readTimes(t.main, t.runId).map((r: Obj) => [r.k, r.p])).toEqual([["cmd", "smoke admit"]]);
+  }, 60_000);
 });
 
 describe("argus-live repro --test — the API-level hint", () => {

@@ -574,6 +574,16 @@ describe("argus-live repro — one run", () => {
       // The candidate's own record is the whole list's, never a reduced one.
       expect(JSON.parse(readFileSync(join(dir, "repro.json"), "utf8")).repro).toEqual(padded);
 
+      // Every phase so far left its time (argus-live-timing.mjs): up's steps, the explorer's calls, each run and its restart.
+      const times = readFileSync(join(runDir, "logs/timing.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Obj);
+      const steps = (k: string) => [...new Set(times.filter((x) => x.k === k).map((x) => x.step))];
+      expect(steps("up")).toEqual(["lock", "refusals", "environment", "worktree", "setup", "Compose", "store", "reset", "seed check", "start", "egress", "proxy", "logins", "run files"]);
+      expect(steps("fresh")).toEqual(["stop", "store", "reset", "seed check", "start", "egress"]);
+      expect(times.filter((x) => x.k === "pw").map((x) => x.verb)).toEqual(["goto", "goto", "fill", "click", "screenshot", "submit"]);
+      expect(times.find((x) => x.verb === "goto")).toMatchObject({ slot: 1, gen: 1, code: 0, cut: 0, said: null });
+      expect(times.find((x) => x.verb === "goto")!.cli).toBeGreaterThan(1);
+      expect(times.filter((x) => x.k === "run").map((x) => [x.p, x.of, x.code])).toEqual([...Array(2).fill(["repro", ref, 3]), ...Array(6).fill(["minimize", ref, 3])]);
+
       // The RED test, from the confirmed min.json.
       const red = c.cli("repro", ref, "--test");
       expect(red.code, red.err).toBe(0);

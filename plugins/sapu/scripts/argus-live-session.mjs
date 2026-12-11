@@ -22,6 +22,7 @@ import { writeVerdict } from "./argus-live-scrub.mjs";
 import { CREATED, readSlotState, stillLive } from "./argus-live-slots.mjs";
 import { censusOf } from "./argus-live-taste.mjs";
 import { loadBar, loadTaste, SCREEN_KEY, shotName, TASTE_BUDGET_MS, TASTE_DRAIN, tasteEventFault, tasteOff } from "./argus-live-tastecfg.mjs";
+import { tally } from "./argus-live-timing.mjs";
 import { WORLD_EVAL } from "./argus-live-world.mjs";
 
 /** The CLI's answer when the session's browser is gone (0.1.22: "The browser '<name>' is not open, please run open first"). */
@@ -686,14 +687,17 @@ export function sessionDriver({ main, runId, slot, account, rec, live, envSecret
     const events = [];
     const payload = { loggedIn: role === "anon" ? null : plan.loggedIn };
     const T = perf ? null : recorderPayload({ main, runId, slot, slotRec, prev: d.state.lastState, settleMs: plan.settleMs });
+    const began = Date.now();
     try {
       o = await raw(observeCode(payload, T));
+      tally("observe", Date.now() - began);
     } catch {
       events.push("harness: observation failed");
     }
     let screen;
     if (o && typeof o === "object" && T) {
       screen = o.taste;
+      if (screen) tally("record", screen.ms);
       delete o.taste;
     }
     if (o && typeof o === "object") {

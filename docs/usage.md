@@ -359,7 +359,7 @@ The first two batches of a path, each on a fresh instance, set its baseline in `
 
 #### The report
 
-`report [--run <runId>]` writes `.argus/reports/<runId>.md` (mode 0600; the lock is not needed, so it works after `down`) from the cycle's records alone and prints the path. Its sections: the taste and usability scorecard (first, when the cycle recorded screens; "The per-cycle scorecard"), journeys walked, candidates, issues filed (from the run's `filed.jsonl`, which `scrub --create` and `--comment` append), smoke (held, broke, flaky; healed, admitted, quarantined), performance (each batch beside its baseline), visual and checks (from the newest `smoke ci` triage), proposals, harness events, and any record it could not read. Free text is capped at 200 characters an item, defanged, and the whole file passes the secret matcher; a secret it still finds is replaced by `*** (<class>)`.
+`report [--run <runId>]` writes `.argus/reports/<runId>.md` (mode 0600; the lock is not needed, so it works after `down`) from the cycle's records alone and prints the path. Its sections: the taste and usability scorecard (first, when the cycle recorded screens; "The per-cycle scorecard"), journeys walked, candidates, issues filed (from the run's `filed.jsonl`, which `scrub --create` and `--comment` append), smoke (held, broke, flaky; healed, admitted, quarantined), performance (each batch beside its baseline), visual and checks (from the newest `smoke ci` triage), proposals, harness events, time and calls (how long each phase took, `up` step by step, each repro run and restart; per explorer its calls, per verb, their output's size, and how often it read again after an output over 4 KB or cut short), and any record it could not read. The time comes from the run's `logs/timing.jsonl`, which the lane's commands append to (numbers and names only); `down` ends with its one-line sum, `time=total:…`, which the cycle copies to `run.log`. Free text is capped at 200 characters an item, defanged, and the whole file passes the secret matcher; a secret it still finds is replaced by `*** (<class>)`.
 
 #### Files and keys
 
@@ -689,6 +689,12 @@ claude plugin list --json
 ```
 
 Take the `installPath` of the `sapu@sapu` entry, then compare that folder with `plugins/sapu` in the clone using `diff -rq`.
+
+#### Upgrading from a version before 2.36.11
+
+No contract key changes: start a new session, or run `/reload-plugins` in a running one. What is new in the journey lane:
+- **Every cycle says where its time went.** The report gains `## Time and calls`: how long each phase took (`up` step by step, every repro, minimize and taste replay with the restarts inside it) and, per explorer, its calls, their output's size and how often it had to read again. `live down` ends with the one-line sum, `time=total:…`, which the cycle copies to its `run.log` line.
+- Nothing else changes: no step, limit or gate of the cycle.
 
 #### Upgrading from a version before 2.36.8
 
