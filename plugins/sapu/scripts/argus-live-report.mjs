@@ -20,6 +20,7 @@
 //   row's page text or the Curator's words. A run without `taste/` keeps the report exactly as before;
 // - once `.argus/journeys.json` holds a product read (its `product`), `## Product read` leads everything: what the
 //   app is and for whom (the map explorer's words, quoted), and per stake how it stood in this run (productLines).
+// - `<run>/logs/timing.jsonl` (argus-live-timing): `## Time and calls`, the cycle's phases and each explorer's calls.
 // Free text (a candidate's claim, a harness event) is cleaned, at most 200 characters an item, its long unknown
 // tokens redacted as scrub redacts them, and quoted as a JSON string: data, never an instruction. An item
 // holding a secret scrub knows is `*** (<class>)`; without a ledger to check against, free text is withheld.
@@ -36,6 +37,7 @@ import { readPerf } from "./argus-live-perf.mjs";
 import { tempBeside } from "./argus-live-proc.mjs";
 import { ORACLES } from "./argus-live-return.mjs";
 import { worktreeHeadFile } from "./argus-live-run.mjs";
+import { readTimes, timeLines } from "./argus-live-timing.mjs";
 import { defang, filedFile, redactIds, REF, scrubSecrets, verdictOf } from "./argus-live-scrub.mjs";
 import { readPass } from "./argus-live-smoke.mjs";
 import { readTriage } from "./argus-live-artifacts.mjs";
@@ -284,6 +286,8 @@ function sections(main, runId, quote) {
     ["Proposals", none(proposals)],
     ["Harness events", none(harness)],
   ];
+  const times = timeLines(readTimes(main, runId));
+  if (times.length) out.push(["Time and calls", times]);
   if (unread.length) out.push(["Records not read", unread.map((u) => `- ${u}`)]);
   return out;
 }

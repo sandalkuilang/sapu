@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { processTable, run, runAsync, sameStart, sleep, startTime } from "./argus-live-proc.mjs";
+import { tally } from "./argus-live-timing.mjs";
 
 /**
  * The CLI's whole environment: PATH, USER, SHELL, LANG and the LC_* variables the owner set, HOME =
@@ -92,7 +93,9 @@ function ownDir(dir) {
  */
 export async function runCli({ js, session, args, cwd, home, timeoutMs = 60_000, runner = runAsync }) {
   cliDirs(home);
+  const began = Date.now();
   const r = await runner([process.execPath, js, `-s=${session}`, ...args], { cwd, env: cliEnv(home), timeoutMs, stdio: ["ignore", "pipe", "pipe"], capture: true, killAfter: true });
+  tally("cli", Date.now() - began);
   if (r.error) throw new Error(`failed: the browser CLI could not run: ${r.error.message}`);
   return { code: r.status ?? null, stdout: r.stdout ?? "", stderr: r.stderr ?? "", timedOut: Boolean(r.timedOut) };
 }

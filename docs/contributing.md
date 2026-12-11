@@ -19,7 +19,7 @@ plugins/sapu/
   workflows/inspector.js          the momus → argus → nemesis sequence as code
   scripts/                        sapu-contract.mjs, sapu-guard.mjs, sapu-merge.sh (and sapu-smoke-gate.mjs, its smoke check), sapu-metrics.ts, sapu-cleanup.mjs, nemesis-cli.mjs (nemesis's object-ownership coverage check and host-floor gate);
                                   argus-live.mjs and its argus-live-*.mjs modules (the journey lane's instance, wrapper, repro and scrub;
-                                  the smoke suite's -smokecfg configuration, -codegen generator, -layout and -a11y checks, -smoke pass, -suite, -propose, -heal, -artifacts (CI's runs and artifacts), -ci, -baseline, -perf, -seed and -report;
+                                  the smoke suite's -smokecfg configuration, -codegen generator, -layout and -a11y checks, -smoke pass, -suite, -propose, -heal, -artifacts (CI's runs and artifacts), -ci, -baseline, -perf, -seed and -report; -timing, where a cycle's time goes;
                                   the taste pass's -taste, -ease and -aiux probes, -world (their isolated world), -tastecfg, -tastesink, -tastejudge, -tastefile and -codeproj: see "The taste bar and its calibration")
   scripts/pw/                     package.json and lockfile of the pinned browser CLI the journey lane installs on first use
 plugins/senior-dev-team/          sapu's dependency: the specialist agents (agents/), README, LICENSE
@@ -101,6 +101,7 @@ The journey lane's taste and usability pass ([Install and use](usage.md#the-tast
 | `argus-live-codeproj.mjs` | Split from `-codegen`: the suite's projects and check registry, including the `taste` project and its single reporter. |
 | `argus-live-browser.mjs`, `-session.mjs` | `PAGE_INIT` (the signal script, the init payload of every lane document's own world), `TASTE_WORLD` (the recorders), and the recorder that writes `<run>/taste/`. |
 | `argus-live-world.mjs` | The recorders' isolated world: `WORLD_INSTALL` (the session hook's, through a CDP session a page, with the driver's request timing), `WORLD_EVAL` (every read of the recorders), and `EASE_NET`, the request wrappers for the page's own world the suite uses. |
+| `argus-live-timing.mjs` | Where a journey cycle's time and an explorer's calls go: `<run>/logs/timing.jsonl`, numbers and names only. `live down` ends with its one line (`time=total:…`), `live report` holds it as `## Time and calls`. |
 | `argus-live-propose.mjs` | The workflow's `taste` job and `TASTE_SUMMARY`, the scorecard it writes. |
 
 A probe is one in-page function, so the lane (through `run-code`) and the suite (embedded verbatim in `support.ts`) run the same source. Each rule's fixture has a twin that differs only by the defect: a rule that fires on one must hold on the other. The bar's `probe` digest is the sha256 of `TASTE_SOURCE` and `EASE_SOURCE` as they were when the bands were measured. When you change how a probe measures a banded metric, calibrate again: no test compares the shipped digest with the current sources, so a stale one fails nothing.

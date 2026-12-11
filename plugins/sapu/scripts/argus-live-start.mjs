@@ -263,7 +263,8 @@ export function keepFailed(text, under, keep, secrets = {}) {
  * `keep` (`up`: the run's logs, which `down` keeps, while it deletes `log`, the worktree and HOME) a failed or
  * timed-out step's output and the files it names are kept there first (keepFailed) and the message names them.
  */
-export async function runSetup(worktree, config, env, { main = findMain(worktree), runner = runAsync, secrets = {}, deadline, log = `${worktree}.setup.log`, keep = null, groups = [] } = {}) {
+export async function runSetup(worktree, config, env, { main = findMain(worktree), runner = runAsync, secrets = {}, deadline, log = `${worktree}.setup.log`, keep = null, groups = [], lap = () => {} } = {}) {
+  lap("worktree");
   msLeft(deadline, "runSetup");
   if (!main) throw new Error(`failed: no main checkout found for ${worktree}`);
   for (const [i, argv] of (config.setup ?? []).entries()) {
@@ -303,6 +304,7 @@ export async function runSetup(worktree, config, env, { main = findMain(worktree
     }
   }
   refuseLinksIntoMain(worktree, main);
+  lap("setup");
 }
 
 /** True when something answers at `url` (any HTTP response, or a connection that never replies). */
@@ -587,9 +589,12 @@ async function startHealthy(entry, ctx) {
 export async function bringUpStore(ctx) {
   for (const e of ctx.config.start.filter((x) => x.phase === "store")) await startHealthy(e, ctx);
   await checkStore(ctx);
+  ctx.lap?.("store");
   await runStep("reset", ctx.config.reset, ctx);
+  ctx.lap?.("reset");
   // The data the journeys start from, checked before any explorer is dispatched: its failure (its output's tail) ends up.
   if (ctx.config.seed_check) await runStep("seed_check", ctx.config.seed_check, ctx);
+  ctx.lap?.("seed check");
 }
 
 const LOOPBACK_LITERALS = ["127.0.0.1", "::1"];
@@ -615,4 +620,5 @@ export async function bringUpRest(ctx) {
   for (const e of ctx.config.start.filter((x) => x.phase !== "store")) await startHealthy(e, ctx);
   if (ctx.upstream) await recordRunPorts(ctx.ports, ctx.upstream);
   await checkStore(ctx);
+  ctx.lap?.("start");
 }

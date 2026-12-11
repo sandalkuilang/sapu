@@ -106,6 +106,12 @@ export function stepUpRefusal(d, account) {
   if (!d.credentials()) throw new Error(`refused: step-up: ${account} has no password yet (its login comes first)`);
 }
 
+/** The command an explorer's argv names, for the timing record: one of COMMANDS (`submit --check` told apart), else "other". */
+export function pwVerb(argv) {
+  const v = ROLE_FREE.includes(argv[1]) ? argv[1] : argv[2];
+  return v === "submit" && argv.includes("--check") ? "submit check" : Object.hasOwn(COMMANDS, v ?? "") ? v : "other";
+}
+
 /** `source` on any token but a seed map slot's. */
 const SOURCE_ONLY = "refused: source takes a seed map slot's token (slot <n> --map --seed)";
 
