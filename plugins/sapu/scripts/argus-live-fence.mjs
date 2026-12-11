@@ -352,6 +352,41 @@ export function clean(text, { secrets = {} } = {}) {
   return out.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "�");
 }
 
+/** What a page read (`snapshot`, `find`) prints at most: a harness may cut a longer answer, and every later turn re-reads it. */
+export const READ_CAP = 3_500;
+
+/**
+ * The browser CLI's accessibility tree in `text` without what says nothing: an unnamed `generic` wrapper
+ * around at most one line goes and that line moves up a level, one around more prints as `-` (it tells one
+ * row from the next), each level indents by one space, a plain text one becomes `- text: …` without its ref (a clickable one,
+ * `[cursor=pointer]`, stays whole), and a link's or a control's `[cursor=pointer]` goes. With `cut` (a tree
+ * read to a depth) a wrapper no line follows stays whole: what it holds was left out, and its ref reads it.
+ */
+export function compactTree(text, { cut = false } = {}) {
+  const lines = String(text).split("\n");
+  const depthOf = (l) => /^( *)(?:- |\.\.\.$)/.exec(l)?.[1].length ?? -1;
+  // How many lines stand directly under line `i`.
+  const children = (i) => {
+    const d = depthOf(lines[i]);
+    let n = 0;
+    for (let j = i + 1; j < lines.length && depthOf(lines[j]) > d; j++) if (depthOf(lines[j]) === d + 2) n += 1;
+    return n;
+  };
+  const gone = [];
+  const out = [];
+  lines.forEach((line, i) => {
+    const depth = depthOf(line);
+    while (gone.length && gone.at(-1) >= depth) gone.pop();
+    if (depth < 0) return out.push(line);
+    const body = line.slice(depth);
+    const group = /^- generic(?: \[active\])?(?: \[ref=\w+\])?:?$/.test(body) && !(cut && !body.endsWith(":"));
+    if (group && children(i) < 2) return gone.push(depth);
+    const said = body.replace(/^- generic(?: \[ref=\w+\])?: /, "- text: ");
+    return out.push(" ".repeat(Math.max(0, depth / 2 - gone.length)) + (group ? "-" : /^- generic/.test(said) ? said : said.replace(" [cursor=pointer]", "")));
+  });
+  return out.join("\n");
+}
+
 /**
  * `text` cleaned and fenced: `<<<<label>-<n>`, the text (at most `cap` characters), `<label>-<n>>>>`
  * → {body, truncated}, `truncated` the characters dropped (the caller prints `truncated <k> characters`

@@ -10,7 +10,7 @@ import path from "node:path";
 import { slotDir } from "./argus-live-browser.mjs";
 import { expandConfig, loadLive, ROLE_FREE } from "./argus-live-config.mjs";
 import { loadSmoke, readKnown, SMOKE_DEFAULTS } from "./argus-live-smokecfg.mjs";
-import { fence } from "./argus-live-fence.mjs";
+import { compactTree, fence, PAGE_CAP, READ_CAP } from "./argus-live-fence.mjs";
 import { CODE_USAGE, codeCommand, runHook } from "./argus-live-hooks.mjs";
 import { appendLedger } from "./argus-live-ledger.mjs";
 import { liveCounts } from "./argus-live-counts.mjs";
@@ -32,6 +32,14 @@ import { explorerTarget } from "./argus-live-targets.mjs";
 export const DEFAULT_CALLS = 120;
 /** The same command on the same state this many times is a loop. */
 const LOOP_AT = 3;
+
+/** The same command on the same page this many times is not run even when each one changed the page (a menu that closes by itself, opened again). */
+const CYCLE_AT = 8;
+
+/** The commands that answer with what the page or its requests hold, never with code they ran. */
+const PAGE_READS = ["snapshot", "find", "layout", "console", "requests", "request", "response-body"];
+
+const LOOP_SAID = "LOOP: not run, the same command on an unchanged page again: do something else (another control, reload, another page); submit status handoff only when nothing is left";
 /** `find`'s answer when nothing matched (0.1.22: "No matches found for …"). */
 const NO_MATCH = /^### Result\nNo matches found for /m;
 /** A URL in a console line (Chrome names the request it failed, and where). */
@@ -92,7 +100,7 @@ export const COMMANDS = {
   trigger: { roleFree: true, args: ["text+"] },
   facts: { roleFree: true, args: ["text"] },
   mail: { roleFree: true, args: [] },
-  submit: { roleFree: true, args: ["text"], flags: { "--check": bool } },
+  submit: { roleFree: true, args: ["text?"], flags: { "--check": bool, "--checked": bool } },
   source: { roleFree: true, args: [] },
 };
 
@@ -169,6 +177,7 @@ export function parsePw(argv) {
   const many = spec.args.some((k) => k.endsWith("+"));
   const max = many ? Infinity : spec.args.length;
   if (positionals.length < min || positionals.length > max) throw new Error(spec.usage ?? `refused: ${cmd} takes ${spec.args.length ? spec.args.join(" ") : "no argument"}`);
+  if (cmd === "submit" && (flags.length > 1 || (positionals.length === 0) !== flags.includes("--checked"))) throw new Error("refused: submit takes the JSON, --check and the JSON, or --checked alone (the last JSON --check found ok)");
   if (cmd === "find" && (positionals.length > 0) === flags.some((x) => x.startsWith("--regex="))) throw new Error("refused: find takes a text or --regex=<pattern>, one of them");
   return { token, account, cmd, flags, positionals };
 }
@@ -295,7 +304,7 @@ function pngsIn(dir) {
  * the budget (`BUDGET: submit status handoff` past `limits.explorer_pw_calls`, all but `submit`; else the
  * call is counted, refusals included); the grammar and every argument (parsePw, accountOf, checkUrl, …);
  * an account whose login failed this run (`HARNESS: …`); the loop rule (the same command on the same
- * state a third time → `LOOP: submit status handoff`, not run); the session, opened and signed in on
+ * state a third time, the state unchanged by it → `LOOP: …`, not run); the session, opened and signed in on
  * first use (invisibly); the command, its positionals after `--` (a browser gone → the session opened
  * again and signed in, `session-reopened: <role.k>`, the command not run; a `find` with no match asked
  * again every 500 ms up to settle_ms, `found|not found after <ms> ms`); the observation (the state hash
@@ -373,7 +382,8 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
   const { rec: slotRec, lock: lockNow } = tokenSlot(main, argv[0]);
   // submit needs only the slot's record: past DEADLINE and BUDGET, never counted, and a .argus/live.json
   // gone bad meanwhile never blocks the return. Its line holds enums only; a refusal leaves the token live.
-  // `submit --check` is the same validation printing `check: ok`: it writes nothing, retires nothing, and is
+  // `submit --check` is the same validation printing `check: ok`: it records nothing (the JSON stays in the slot's
+  // state, for `submit --checked` to send without typing it again), retires nothing, and is
   // never counted either (as a refused submit is not). `--check` then counts each repro step's target on the
   // page its account stands on (liveCounts): one matching more than one element is refused, and the targets
   // that could not be counted are noted. A real submit is not counted: the page has moved on since the walk
@@ -394,11 +404,25 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
         return pc;
       };
       const ids = { main, runId, slot, rec: slotRec };
-      const line = submit(main, ids, p.positionals[0], { checks, check: true });
+      const json = p.flags.includes("--checked") ? readSlotState(dir).checked : p.positionals[0];
+      if (json === undefined) throw new Error("refused: submit --checked: no JSON was checked yet (submit --check '<json>' first)");
+      // What `submit --checked` sends is the last check's JSON, kept in the slot's own state (0600), or none.
+      const keep = (checked) => {
+        try {
+          writeSlotState(dir, { ...readSlotState(dir), checked }, { main, runId, map: slotRec.mode === "map" });
+          return [];
+        } catch (e) {
+          if (!/^refused: /.test(e.message)) throw e;
+          return ["note: not kept for --checked: send it with submit '<json>'"];
+        }
+      };
+      if (check) keep(undefined);
+      const line = submit(main, ids, json, { checks, check: true });
       const run = readRun(main);
-      const counted = !check || slotRec.mode === "map" || lockNow.deadline * 1000 <= now() ? { errors: [], notes: [] } : await liveCounts(JSON.parse(p.positionals[0]), { checks: checks(), run, runId, slot, js: cli ?? (run && run.browser && run.browser.js), cliRunner });
+      const counted = !check || slotRec.mode === "map" || lockNow.deadline * 1000 <= now() ? { errors: [], notes: [] } : await liveCounts(JSON.parse(json), { checks: checks(), run, runId, slot, js: cli ?? (run && run.browser && run.browser.js), cliRunner });
       if (counted.errors.length) throw new Error(`refused: return: ${counted.errors.slice(0, 5).join("; ")}`);
-      return { code: 0, out: check ? [line, ...counted.notes] : [submit(main, ids, p.positionals[0], { checks })] };
+      if (!check) return { code: 0, out: [submit(main, ids, json, { checks })] };
+      return { code: 0, out: [line, ...counted.notes, ...keep(json)] };
     } catch (e) {
       if (!/^refused: /.test(e.message)) throw e;
       return { code: 1, out: [e.message] };
@@ -483,12 +507,15 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
   const failedBefore = c0 && c0.created ? createdFailures.get(`${role}/${user}`) : user && rec.loginFailed && Object.hasOwn(rec.loginFailed, `${role}/${user}`);
   if (p.cmd !== "login" && failedBefore) return { code: 1, out: [`HARNESS: ${account} cannot sign in this cycle; submit status aborted`, counter] };
 
-  // The loop rule: the same command on the same state (the last observation's hash) a third time.
-  const key = sha256(JSON.stringify([account, p.cmd, p.flags, p.positionals, d.state.lastState ?? null]));
-  const seen = (state.loops[key] ?? 0) + 1;
-  state.loops = { ...state.loops, [key]: seen };
+  // The loop rule: the same command on the same state (the last observation's hash) a third time, no run
+  // before having changed that state (the observation below clears the count), or the CYCLE_AT-th at all.
+  const stateBefore = d.state.lastPage ?? null;
+  const key = sha256(JSON.stringify([account, p.cmd, p.flags, p.positionals, stateBefore]));
+  const was = state.loops[key] ?? { same: 0, all: 0 };
+  if (was.same >= LOOP_AT - 1 || was.all >= CYCLE_AT - 1) return { code: 1, out: [LOOP_SAID, counter] };
+  let loop = { same: was.same + 1, all: was.all + 1 };
+  state.loops = { ...state.loops, [key]: loop };
   writeSlotState(dir, state, ifLive);
-  if (seen >= LOOP_AT) return { code: 1, out: ["LOOP: submit status handoff", counter] };
 
   if (typeof js !== "string" || !fs.existsSync(js)) throw new Error("failed: the browser CLI is not installed (run.json names none, or it is gone)");
   const save = (extra = {}) => {
@@ -555,11 +582,22 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
   }
   let text = baseNames(`${res.stdout}${res.code !== 0 && res.stderr ? `\n${res.stderr}` : ""}`, dir).trimEnd();
   if (p.cmd === "request") text = maskHeaders(text);
+  const reads = p.cmd === "snapshot" || p.cmd === "find";
+  let events0 = "";
+  if (reads) {
+    // What happened while the page was read (a download that ended) follows the tree: told before it, out of the cap's way.
+    const at = text.search(/^### Events$/m);
+    if (at >= 0) [text, events0] = [text.slice(0, at), text.slice(at).trimEnd()];
+    text = compactTree(text, { cut: p.flags.some((x) => x.startsWith("--depth=")) });
+  }
+  // The code an action ran is worth its tokens only when it names the locator a snapshot ref stands for.
+  if (!PAGE_READS.includes(p.cmd) && !positionals.some((v) => /^(?:f[0-9]+)?e[0-9]+$/.test(v))) text = text.replace(/^### Ran Playwright code\n```js\n[\s\S]*?\n```\n?/m, "");
 
   // Observation: the signals of every page (popups included), the state hash, logged_in; then the console's new errors and warnings.
   const pageLines = [];
   const { o, events: observed } = await d.observe();
   events.push(...observed);
+  if ((d.state.lastPage ?? null) !== stateBefore) loop = { ...loop, same: 0 };
   // A screenshot's verdict, read after that drain and written beside it (decision 18); nothing of it is printed.
   if (shotsBefore && res.code === 0) {
     const taken = [...pngsIn(dir)].filter((f) => !shotsBefore.has(f));
@@ -613,9 +651,11 @@ async function call({ main, argv, word, runId, slot, dir, cli, now, runner, cliR
   // Re-login: logged_in gone from the page while the account was signed in, and gone from a probe tab at
   // its base_url too (a page without the header is not a lost session). The command is not repeated.
   events.push(...(await d.relogin(o)));
-  save({ blockedOffset: fromProxy.offset, proxyBlocked: [...proxyBlocked].slice(-500), blockedReported: [...reported, ...blockedNow].slice(-500) });
-  const { body, truncated } = fence([text, ...pageLines].filter((x) => x !== "").join("\n"), { secrets });
-  return { code: 0, out: [body, counter, ...(seen > 1 ? [`loop ${seen}/${LOOP_AT}`] : []), ...events, ...(truncated ? [`truncated ${truncated} characters`] : [])] };
+  save({ loops: { ...state.loops, [key]: loop }, blockedOffset: fromProxy.offset, proxyBlocked: [...proxyBlocked].slice(-500), blockedReported: [...reported, ...blockedNow].slice(-500) });
+  // A read's tree is what the cap cuts; the signals and errors come first.
+  const said = [...pageLines, events0].filter((x) => x !== "").join("\n");
+  const { body, truncated } = reads ? fence([said, text].filter((x) => x !== "").join("\n"), { secrets, cap: Math.min(PAGE_CAP, said.length + READ_CAP) }) : fence([text, said].filter((x) => x !== "").join("\n"), { secrets });
+  return { code: 0, out: [body, counter, ...(loop.same > 1 ? [`loop ${loop.same}/${LOOP_AT}`] : []), ...events, ...(truncated ? [`truncated ${truncated} characters${reads ? ": read less with find '<text>', snapshot '<ref>' or snapshot --depth=<n>" : ""}`] : [])] };
 }
 
 /**

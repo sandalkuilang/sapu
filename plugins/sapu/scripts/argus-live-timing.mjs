@@ -90,7 +90,7 @@ export function commandTimer(main, cmd, args) {
     call: (at, verb, r) => {
       if (!at) return;
       const said = r.out.map((l) => /^(LOOP|BUDGET|DEADLINE|HARNESS): /.exec(l)?.[1]).find(Boolean) ?? null;
-      const cut = r.out.reduce((n, l) => n + Number(/^truncated (\d+) characters$/.exec(l)?.[1] ?? 0), 0);
+      const cut = r.out.reduce((n, l) => n + Number(/^truncated (\d+) characters/.exec(l)?.[1] ?? 0), 0);
       noteTime(main, at.runId, { k: "pw", slot: at.slot, gen: at.rec.generation, verb, ms: Date.now() - began, code: r.code, out, cut, said, cli: tallied("cli").n, cliMs: tallied("cli").ms, observeMs: tallied("observe").ms, recordMs: tallied("record").ms });
     },
   };

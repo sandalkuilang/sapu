@@ -849,6 +849,20 @@ describe("argus-live repro DSL", () => {
     expect(step.path).toBe("/orders/{{order}}");
   });
 
+  it("every step at fault is told at once", () => {
+    const list = [
+      { as: "customer", do: "goto", path: "/" },
+      { as: "customer", do: "fly" },
+      { as: "customer", do: "click", target: { role: "button", name: "Save" }, extra: 1 },
+      { as: "customer", do: "check", target: { role: "checkbox", name: "Agree" } },
+      { as: "customer", expect: "visible", target: { text: "x" }, final: "handoff" },
+    ];
+    const said = (l: unknown[]) => { try { parseRepro(l, at); return ""; } catch (e) { return (e as Error).message; } };
+    expect(said(list)).toMatch(/^refused: repro: step 2: .+; step 3: /);
+    expect(said([list[0], list[3], list[0], list[3], list[0], list[4]])).toMatch(/^refused: repro: step 2: check changes state: .+; step 4: check changes state: /);
+    expect(said([list[0], { parallel: [list[1], list[2]] }, list[4]])).toMatch(/^refused: repro: step 2: .+; step 3: /);
+  });
+
   it("idle expects: never an action, a final, a parallel group's member or what proves a state change", () => {
     const idle = (list: unknown[], changed: number[]) => idleExpects(parseRepro(list, at).steps, { changed });
     const place = [

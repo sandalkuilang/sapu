@@ -594,8 +594,8 @@ export function recorderPayload({ main, runId, slot, slotRec, prev, settleMs }) 
  *   session lost while undrained (`state.drained` false: a command ran since its last drain) marks the
  *   ledger incomplete (`<session> lost before its drain`).
  * - `observe()` → `{o, events}`: the observe stage (signals, logged_in, URL, aria, the drain); the drain
- *   kept (keepDrain: the ledger, `seen.jsonl`) and `state.drained` set; `state.lastState` the hash the
- *   loop rule reads; a failure → `harness: observation failed`, the account left undrained.
+ *   kept (keepDrain: the ledger, `seen.jsonl`) and `state.drained` set; `state.lastPage` the hash the
+ *   loop rule reads, `state.lastState` the taste recorder's; a failure → `harness: observation failed`, the account left undrained.
  * - `relogin(o)` → events: when `o` lacks logged_in while the account is signed in, a probe tab at the
  *   role's base_url (`probed: <role.k>`, logged to `logs/probes.jsonl`), and when it lacks it too, one
  *   sign-in (`re-logged-in: <role.k>` or `harness: login failed`; a login-command role's session is
@@ -701,8 +701,9 @@ export function sessionDriver({ main, runId, slot, account, rec, live, envSecret
       delete o.taste;
     }
     if (o && typeof o === "object") {
-      // A screen not yet settled (or gone elsewhere while it loaded) keeps no state: the same state again is recorded again.
-      d.state.lastState = screen && (screen.unsettled === true || screen.moved === true) ? null : sha256(`${o.url ?? ""}\n${o.aria ?? ""}`);
+      // A screen not yet settled (or gone elsewhere while it loaded) keeps no lastState: the same state again is recorded again.
+      d.state.lastPage = sha256(`${o.url ?? ""}\n${o.aria ?? ""}`);
+      d.state.lastState = screen && (screen.unsettled === true || screen.moved === true) ? null : d.state.lastPage;
       keepDrain(main, runId, name, o.secrets, capBytes);
       d.state.drained = true;
       // Recorded once the drain is kept: a shot's verdict reads the ledger that drain fed.
