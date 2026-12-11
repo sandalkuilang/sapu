@@ -213,7 +213,7 @@ export const CURATOR_AGENT = /^(sapu:)?curator$/;
 /** What any subagent may run of the journey lane's script (argus-live.mjs): its reads, which write nothing. */
 const LIVE_READS = [["status"], ["status", "--json"], ["check"], ["smoke", "check"]];
 /** The script's other verbs: after a script name the shell builds whole, one of them reads as the script. */
-const LIVE_VERBS = new Set(["up", "down", "renew", "slot", "pw", "intake", "repro", "classify", "scrub", "map-check", "select", "visit", "drift", "show", "reap", "proxy", "smoke", "seed", "report", "taste"]);
+const LIVE_VERBS = new Set(["up", "down", "renew", "slot", "pw", "intake", "repro", "classify", "scrub", "map-check", "select", "visit", "drift", "show", "reap", "proxy", "smoke", "seed", "report", "taste", "begin", "prove", "close"]);
 /** The maintainer's taste calibration script (spec §20.3) and its local corpus's library, by file name: never a subagent's. */
 const CALIBRATE = /^taste-calibrate(-local)?(\.[cm]?[jt]s)?$/i;
 /** A command's text naming the calibration script, its quotes and escapes dropped. */

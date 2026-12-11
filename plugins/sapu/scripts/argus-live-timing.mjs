@@ -37,7 +37,7 @@ const tallied = (kind) => ({ n: 0, ms: 0, ...totals[kind] });
 /** The phase an argus-live command is (null: none of a cycle's): `repro` by what it does, `taste` by its verb. */
 function commandPhase(cmd, args) {
   if (cmd === "repro") return { "--once": "repro", "--minimize": "minimize" }[args[1]] ?? (args.length === 1 ? "repro" : null);
-  if (cmd === "taste") return ["judge", "confirm", "curator", "file"].includes(args[0]) ? `taste ${args[0]}` : null;
+  if (cmd === "taste") return ["judge", "confirm", "curator", "file"].includes(args[0]) && args[1] !== "--all" ? `taste ${args[0]}` : null;
   if (cmd === "smoke") return ["run", "admit", "heal"].includes(args[0]) ? `smoke ${args[0]}` : null;
   if (cmd === "up") return args[0] === "--fresh" ? "fresh" : "up";
   return ["renew", "down", "intake", "scrub"].includes(cmd) ? cmd : null;

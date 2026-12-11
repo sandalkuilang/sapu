@@ -43,10 +43,11 @@
 //   argus-live.mjs slot <n> --journey <id> --accounts <role>.<k>=<user>|<role>.<k>|<role>.<k>=+,…
 //                                mint slot <n>'s token for an explorer: one line of JSON {slot, token,
 //                                generation, journey, accounts} (the only place a token is printed)
-//   argus-live.mjs slot <n> --map [--seed]
+//   argus-live.mjs slot <n> --map [--seed] [--wait]
 //                                mint map slot <n>'s token, in any run with a worktree (a map run, or an up still
 //                                starting): {slot, token, generation, mode}; it takes only pw <token> code and submit
-//                                (--seed: a seed map slot, whose token also takes pw <token> source; spec §19.12)
+//                                (--seed: a seed map slot, whose token also takes pw <token> source; spec §19.12;
+//                                --wait: waits for the run's worktree first, and adds it to the reply)
 //   argus-live.mjs slot <n> --handoff
 //                                retire slot <n>'s token and mint the next generation (fresh budget)
 //   argus-live.mjs pw <token> <role>[.<k>] <command> [args] | pw <token> <code|trigger|facts|mail|submit|source> [args]
@@ -158,7 +159,7 @@
 // The taste pass's verbs (spec §20.4, §20.5), all the orchestrator's; no trace gate (they file as argus files):
 //   argus-live.mjs taste judge [--run <runId>]
 //                                every recorded screen judged against its witnesses (-tastejudge.mjs tasteJudge)
-//   argus-live.mjs taste confirm <row>
+//   argus-live.mjs taste confirm <row>|--all
 //                                a judge row (t<k>) replayed on a fresh instance to its screen and measured again, or a
 //                                probe (p<k>) measuring first what the walk does not (-tastejudge.mjs tasteConfirm)
 //   argus-live.mjs taste file [--run <runId>]
@@ -167,12 +168,14 @@
 //                                the Curator's return checked and stored with each verdict's row identity (-tastefile.mjs tasteCurator)
 //   argus-live.mjs taste accept <rule> <key>
 //                                the owner's ruling that a row is intended, staged only on their word (-tastefile.mjs tasteAccept)
+// begin, prove, taste confirm --all, close: a cycle's fixed sequences of these commands, each one call (-chain.mjs).
 // Exit codes: 0 ok, 1 refused (the reason printed), 2 failed (the step and the error printed). No
 // output carries a value of the env file, as it is now or as `up` read it: every line is masked with both.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { smokeBaseline } from "./argus-live-baseline.mjs";
+import { chainOf, worktreeOf } from "./argus-live-chain.mjs";
 import { smokeCi } from "./argus-live-ci.mjs";
 import { classify } from "./argus-live-classes.mjs";
 import { showDashboard } from "./argus-live-cli.mjs";
@@ -222,7 +225,7 @@ const print = (line) => put(redact(line, secrets));
 // Lines already masked where they were made (pw's fence) or holding no secret (a slot's token, ids):
 // masking them again would cut a token or a fence's nonce wherever a short secret value happens to occur.
 const printMasked = put;
-const usage = "usage: argus-live.mjs up [--fresh|--map] | check | show [--follow] | renew | down | status [--json] | slot <n> --journey <id> --accounts <list> | slot <n> --handoff | slot <n> --map [--seed] | pw <token> … | intake <n> | repro <slot>.<generation>.<k> [--once|--minimize|--test|--saved] | classify --oracle <o> [--money] [--stock] [--moved-twice] [--acted-on] [--rule] [--class <implicit|derived|bar>] [--cost] | scrub (--run <runId> | --ref <slot>.<generation>.<k> | both) --title <t> --body <file> [--attach <png>…] [--create [--label <l>…] | --comment <n>] | map-check [--list|--merge <slot>] | select --cycle <n> [--flagged <id>,…] [--ids <id>,…] | visit <journeyId> --cycle <n> [--filed <url>…] | drift --doc <file>:<a>-<b> --code <file>:<a>-<b> [--code …] | smoke plan | smoke admit <slot>.<generation> | smoke run [--ids <id>,…] [--slot <n>] [--perf] [--seed <n>] | smoke heal <slot>.<generation> | smoke propose [--dry-run] | smoke check | smoke ci [--run <id>] | smoke baseline --from-run <id> [--ids …] [--known] | smoke perf (--issue|--rebaseline) <id> | smoke retire <id> | smoke workflow | seed (--issue <n>|--doc <file>:<a>-<b>) | report [--run <runId>] | taste judge [--run <runId>] | taste confirm <row> | taste file [--run <runId>] | taste curator <file> | taste accept <rule> <key>";
+const usage = "usage: argus-live.mjs up [--fresh|--map] | check | show [--follow] | renew | down | status [--json] | slot <n> --journey <id> --accounts <list> | slot <n> --handoff | slot <n> --map [--seed] [--wait] | pw <token> … | intake <n> | repro <slot>.<generation>.<k> [--once|--minimize|--test|--saved] | classify --oracle <o> [--money] [--stock] [--moved-twice] [--acted-on] [--rule] [--class <implicit|derived|bar>] [--cost] | scrub (--run <runId> | --ref <slot>.<generation>.<k> | both) --title <t> --body <file> [--attach <png>…] [--create [--label <l>…] | --comment <n>] | map-check [--list|--merge <slot>] | select --cycle <n> [--flagged <id>,…] [--ids <id>,…] | visit <journeyId> --cycle <n> [--filed <url>…] | drift --doc <file>:<a>-<b> --code <file>:<a>-<b> [--code …] | smoke plan | smoke admit <slot>.<generation> | smoke run [--ids <id>,…] [--slot <n>] [--perf] [--seed <n>] | smoke heal <slot>.<generation> | smoke propose [--dry-run] | smoke check | smoke ci [--run <id>] | smoke baseline --from-run <id> [--ids …] [--known] | smoke perf (--issue|--rebaseline) <id> | smoke retire <id> | smoke workflow | seed (--issue <n>|--doc <file>:<a>-<b>) | report [--run <runId>] | taste judge [--run <runId>] | taste confirm <row>|--all | taste file [--run <runId>] | taste curator <file> | taste accept <rule> <key> | begin [--merge <slot>] --cycle <n> [--flagged <id>,…] [--ids <id>,…] | prove [<slot>.<generation>.<k>…] | close --run <runId> --cycle <n> [--curator <file>] [--visit <id>[=<url>,…]]…";
 /** classify's flags → classify's facts. */
 const CLASSIFY_FLAGS = { "--money": "money", "--stock": "stock", "--moved-twice": "movedTwice", "--acted-on": "actedOn", "--rule": "rule", "--cost": "cost" };
 /** Journey ids, comma-separated. */
@@ -524,6 +527,9 @@ async function followDashboard() {
 }
 
 try {
+  const chain = chainOf(main, [cmd, ...args], refuseUsage);
+  // A chain's lines are its commands' own, masked as they were printed (a slot's token among them, never cut).
+  if (chain) process.exit(await chain({ say: printMasked, own: print }));
   // down and the reaper drain every session into the run's secret ledger before they close it.
   if (cmd === "reap" && args.length === 1) await reap(main, args[0], { drain: (records, o) => drainSessions(main, args[0], records, o) });
   else if (cmd === "proxy" && args.length === 1) await serveProxy(main, args[0]);
@@ -540,12 +546,15 @@ try {
     for (let i = 1; i < args.length; i++) {
       if (args[i] === "--handoff" && !opts.handoff) opts.handoff = true;
       else if (args[i] === "--map" && !opts.map) opts.map = true;
-      else if (args[i] === "--seed" && !opts.seed) opts.seed = true;
+      else if ((args[i] === "--seed" || args[i] === "--wait") && !opts[args[i].slice(2)]) opts[args[i].slice(2)] = true;
       else if ((args[i] === "--journey" || args[i] === "--accounts") && i + 1 < args.length && !Object.hasOwn(opts, args[i])) opts[args[i]] = args[++i];
       else throw new Error(`refused: ${usage}`);
     }
     if (Number.isNaN(n)) throw new Error("refused: a slot is a number from 1 to 99");
-    if (opts.map && Object.keys(opts).length === 1 + (opts.seed ? 1 : 0)) printMasked(JSON.stringify(await mintMapSlot(main, { slot: n, seed: Boolean(opts.seed) })));
+    if (opts.map && Object.keys(opts).every((k) => ["map", "seed", "wait"].includes(k))) {
+      const worktree = opts.wait ? { worktree: await worktreeOf(main) } : {};
+      printMasked(JSON.stringify({ ...(await mintMapSlot(main, { slot: n, seed: Boolean(opts.seed) })), ...worktree }));
+    }
     else if (opts.handoff && Object.keys(opts).length === 1) printMasked(JSON.stringify(await handoffSlot(main, n)));
     else if (!opts.handoff && !opts.map && opts["--journey"] !== undefined && opts["--accounts"] !== undefined) printMasked(JSON.stringify(await mintSlot(main, { slot: n, journey: opts["--journey"], accounts: parseAccounts(opts["--accounts"]) })));
     else throw new Error(`refused: ${usage}`);

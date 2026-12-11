@@ -2243,6 +2243,13 @@ describe("argus-live pw — refusals and limits", () => {
         { as: "buyer.1", expect: "url", value: "/pay" },
         { as: "buyer.1", expect: "visible", target: { role: "button", name: "Confirm" }, final: "handoff" },
       ];
+      t.queue({ path: "/pay", counts: [1, 1] });
+      expect((await check(t, moved)).out.join()).not.toContain("with no expect before");
+      // A click its account follows with no expect may stop the repro unproved: said here, never refused.
+      t.queue({ path: "/pay", counts: [1] });
+      expect((await check(t, [...moved.slice(0, 2), { as: "buyer.1", do: "goto", path: "/pay" }, moved[3]])).out).toContain(
+        "note: a click or press its account follows with no expect before its next action; if it changes state the repro stops there, unproved: add the expect that shows what it did: candidates[0] step 2",
+      );
       t.queue({ path: "/pay", counts: [1, 2] });
       const r = await check(t, moved);
       expect(r.out[0]).toMatch(/candidates\[0\]\.repro step 4: its target matches 2 elements/);
@@ -3335,6 +3342,8 @@ describe("argus-live submit and intake", () => {
     expect(returnsOf(t).sort()).toEqual(["1.1.json", "1.2.json"]);
     const lines = intake(t.main, 1);
     const summaries = lines.filter((l: string) => !l.startsWith("<<<"));
+    // Each return whole, as JSON.
+    for (const l of lines.filter((l: string) => l.startsWith("<<<"))) expect(JSON.parse(l.split("\n").slice(1, -1).join("\n"))).toMatchObject({ journey: "order-to-cash", candidates: [expect.any(Object)] });
     expect(summaries).toEqual([
       "slot 1 generation 1 journey order-to-cash status handoff steps 1 candidates 1 coverage status-coherence=failed,handoff=held",
       "slot 1 generation 2 journey order-to-cash status done steps 1 candidates 1 coverage status-coherence=failed,handoff=held",

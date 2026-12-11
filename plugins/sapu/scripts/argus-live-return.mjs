@@ -454,10 +454,17 @@ export function submit(main, { runId, slot, rec }, json, { checks = null, check 
   return map ? `submitted: slot ${slot} generation ${rec.generation} map journeys ${value.journeys.length}` : `submitted: slot ${slot} generation ${rec.generation} status ${value.status}`;
 }
 
+/** `r` as JSON, a line per key and per item of a list. */
+const listing = (r) =>
+  `{\n${Object.entries(r)
+    .map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) && v.length ? `[\n  ${v.map((x) => JSON.stringify(x)).join(",\n  ")}\n]` : JSON.stringify(v)}`)
+    .join(",\n")}\n}`;
+
 /**
  * `argus-live.mjs intake <slot>` → the lines to print: per generation, in order, a summary from enums and
  * counts only (`slot <n> generation <g> journey <id> status <s> steps <k> candidates <k> coverage
- * <oracle>=<verdict>,…`), then the whole return pretty-printed in a fresh `<<<RETURN-<nonce>` fence (its
+ * <oracle>=<verdict>,…`), then the return in a fresh `<<<RETURN-<nonce>` fence, whole but for a walk's `path` (the replay's
+ * steps, which the commands read from the file), its length given unless a handoff's explorer needs it (its
  * marker shapes escaped, `secrets` masked); a map return's summary is `slot <n> generation <g> map journeys
  * <k> roots <k>`. No return → `refused: slot <n> has not submitted`.
  */
@@ -469,7 +476,7 @@ export function intake(main, slot, { secrets = {} } = {}) {
     const r = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
     if (isMap(r)) {
       lines.push(`slot ${slot} generation ${g} map journeys ${r.journeys.length} roots ${Array.isArray(r.roots) ? r.roots.length : 0}`);
-      lines.push(fence(JSON.stringify(r, null, 2), { label: "RETURN", cap: Infinity, secrets }).body);
+      lines.push(fence(listing(r), { label: "RETURN", cap: Infinity, secrets }).body);
       continue;
     }
     const journey = /^[a-z0-9-]{1,100}$/.test(r.journey) ? r.journey : "-";
@@ -479,7 +486,8 @@ export function intake(main, slot, { secrets = {} } = {}) {
       .map(([k, x]) => `${k}=${x}`)
       .join(",");
     lines.push(`slot ${slot} generation ${g} journey ${journey} status ${status} steps ${Array.isArray(r.steps) ? r.steps.length : 0} candidates ${Array.isArray(r.candidates) ? r.candidates.length : 0} coverage ${coverage}`);
-    lines.push(fence(JSON.stringify(r, null, 2), { label: "RETURN", cap: Infinity, secrets }).body);
+    const shown = status !== "handoff" && Array.isArray(r.path) ? { ...r, path: `${r.path.length} steps` } : r;
+    lines.push(fence(listing(shown), { label: "RETURN", cap: Infinity, secrets }).body);
   }
   return lines;
 }
