@@ -37,7 +37,7 @@ const tallied = (kind) => ({ n: 0, ms: 0, ...totals[kind] });
 /** The phase an argus-live command is (null: none of a cycle's): `repro` by what it does, `taste` by its verb. */
 function commandPhase(cmd, args) {
   if (cmd === "repro") return { "--once": "repro", "--minimize": "minimize" }[args[1]] ?? (args.length === 1 ? "repro" : null);
-  if (cmd === "taste") return ["judge", "confirm", "curator", "file"].includes(args[0]) ? `taste ${args[0]}` : null;
+  if (cmd === "taste") return ["judge", "confirm", "curator", "file"].includes(args[0]) && args[1] !== "--all" ? `taste ${args[0]}` : null;
   if (cmd === "smoke") return ["run", "admit", "heal"].includes(args[0]) ? `smoke ${args[0]}` : null;
   if (cmd === "up") return args[0] === "--fresh" ? "fresh" : "up";
   return ["renew", "down", "intake", "scrub"].includes(cmd) ? cmd : null;
@@ -90,7 +90,7 @@ export function commandTimer(main, cmd, args) {
     call: (at, verb, r) => {
       if (!at) return;
       const said = r.out.map((l) => /^(LOOP|BUDGET|DEADLINE|HARNESS): /.exec(l)?.[1]).find(Boolean) ?? null;
-      const cut = r.out.reduce((n, l) => n + Number(/^truncated (\d+) characters$/.exec(l)?.[1] ?? 0), 0);
+      const cut = r.out.reduce((n, l) => n + Number(/^truncated (\d+) characters/.exec(l)?.[1] ?? 0), 0);
       noteTime(main, at.runId, { k: "pw", slot: at.slot, gen: at.rec.generation, verb, ms: Date.now() - began, code: r.code, out, cut, said, cli: tallied("cli").n, cliMs: tallied("cli").ms, observeMs: tallied("observe").ms, recordMs: tallied("record").ms });
     },
   };

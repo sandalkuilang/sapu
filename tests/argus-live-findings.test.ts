@@ -57,7 +57,7 @@ import { intake, LANE_ORACLES, ORACLES, validateReturn } from "../plugins/sapu/s
 // @ts-expect-error — plain ESM script without types
 import { mintMapSlot, mintSlot, readSlotState, writeSlotState } from "../plugins/sapu/scripts/argus-live-slots.mjs";
 // @ts-expect-error — plain ESM script without types
-import { FINAL_KINDS, parseRepro, reductions, stepCode, substitute } from "../plugins/sapu/scripts/argus-live-steps.mjs";
+import { FINAL_KINDS, idleExpects, parseRepro, stepCode, substitute } from "../plugins/sapu/scripts/argus-live-steps.mjs";
 // @ts-expect-error — plain ESM script without types
 import { parseTarget } from "../plugins/sapu/scripts/argus-live-targets.mjs";
 // @ts-expect-error — plain ESM script without types
@@ -849,38 +849,45 @@ describe("argus-live repro DSL", () => {
     expect(step.path).toBe("/orders/{{order}}");
   });
 
-  it("reductions never offer a trigger, a final, a parallel group, a proving expect or a role's only state-changing step", () => {
-    const { steps } = parseRepro(EXAMPLE(), at);
-    expect(reductions(steps, { changed: [3] }).map((u: Obj) => u.label)).toEqual(["role customer", "step 8", "step 4", "step 2", "step 1"]);
-    expect(reductions(steps, { changed: [3] })[0]).toEqual({ kind: "role", label: "role customer", drop: [1, 2, 3, 4, 5, 7] });
-    const twice = parseRepro(
-      [
-        { as: "customer", do: "goto", path: "/orders/new" },
-        { as: "customer", do: "click", target: { role: "button", name: "Place order" } },
-        { as: "customer", expect: "visible", target: { testId: "order-number" } },
-        { as: "customer", do: "click", target: { role: "button", name: "Cancel order" } },
-        { as: "customer", expect: "hidden", target: { role: "button", name: "Cancel order" } },
-        { as: "sales", expect: "visible", target: { text: "x" }, final: "handoff" },
-      ],
-      at,
-    ).steps;
-    const units = reductions(twice, { changed: [2, 4] });
-    expect(units.map((u: Obj) => u.label)).toEqual(["role customer", "steps 4+5", "steps 2+3", "step 1"]);
-    expect(units[1]).toEqual({ kind: "step", label: "steps 4+5", drop: [4, 5] });
-    // Without the run's record of what changed state, a click is a plain step.
-    expect(reductions(twice, { changed: [] }).map((u: Obj) => u.label)).toEqual(["role customer", "step 5", "step 4", "step 3", "step 2", "step 1"]);
-    // A parallel group's members are never offered alone.
-    const race = parseRepro(
-      [
-        { as: "customer.1", do: "goto", path: "/inbox" },
-        { parallel: [{ as: "customer.1", do: "click", target: { text: "Claim" } }, { as: "customer.2", do: "click", target: { text: "Claim" } }] },
-        { as: "customer.1", expect: "visible", target: { testId: "claim", nth: 0 } },
-        { as: "customer.2", expect: "visible", target: { testId: "claim", nth: 0 } },
-        { as: "customer.1", expect: "count", target: { testId: "claim" }, value: 1, final: "claim-race" },
-      ],
-      at,
-    ).steps;
-    expect(reductions(race, { changed: [2, 3] }).map((u: Obj) => u.label)).toEqual(["step 1"]);
+  it("every step at fault is told at once", () => {
+    const list = [
+      { as: "customer", do: "goto", path: "/" },
+      { as: "customer", do: "fly" },
+      { as: "customer", do: "click", target: { role: "button", name: "Save" }, extra: 1 },
+      { as: "customer", do: "check", target: { role: "checkbox", name: "Agree" } },
+      { as: "customer", expect: "visible", target: { text: "x" }, final: "handoff" },
+    ];
+    const said = (l: unknown[]) => { try { parseRepro(l, at); return ""; } catch (e) { return (e as Error).message; } };
+    expect(said(list)).toMatch(/^refused: repro: step 2: .+; step 3: /);
+    expect(said([list[0], list[3], list[0], list[3], list[0], list[4]])).toMatch(/^refused: repro: step 2: check changes state: .+; step 4: check changes state: /);
+    expect(said([list[0], { parallel: [list[1], list[2]] }, list[4]])).toMatch(/^refused: repro: step 2: .+; step 3: /);
+  });
+
+  it("idle expects: never an action, a final, a parallel group's member or what proves a state change", () => {
+    const idle = (list: unknown[], changed: number[]) => idleExpects(parseRepro(list, at).steps, { changed });
+    const place = [
+      { as: "customer", do: "goto", path: "/orders/new" },
+      { as: "customer", expect: "visible", target: { text: "New order" } },
+      { as: "customer", do: "click", target: { role: "button", name: "Place order" } },
+      { as: "customer", expect: "visible", target: { testId: "order-number" } },
+      { as: "customer", expect: "url", value: "/orders/1" },
+      { as: "customer", do: "click", target: { role: "button", name: "Claim" } },
+      { as: "sales", expect: "visible", target: { text: "x" }, final: "handoff" },
+    ];
+    // Click 3 changed state: the first expect after it proves it. Click 6 is proved by the final.
+    expect(idle(place, [3, 6])).toEqual([2, 5]);
+    // Without the run's record of what changed state, a click proves nothing.
+    expect(idle(place, [])).toEqual([2, 4, 5]);
+    // The trigger's proving expect stays.
+    expect(idle(EXAMPLE(), [3])).not.toContain(7);
+    const race = [
+      { as: "customer.1", do: "goto", path: "/inbox" },
+      { parallel: [{ as: "customer.1", do: "click", target: { text: "Claim" } }, { as: "customer.2", do: "click", target: { text: "Claim" } }] },
+      { as: "customer.1", expect: "visible", target: { testId: "claim", nth: 0 } },
+      { as: "customer.2", expect: "visible", target: { testId: "claim", nth: 0 } },
+      { as: "customer.1", expect: "count", target: { testId: "claim" }, value: 1, final: "claim-race" },
+    ];
+    expect(idle(race, [2, 3])).toEqual([]);
   });
 });
 
@@ -1138,16 +1145,18 @@ describe("argus-live minimize", () => {
   const S = {
     1: { as: "buyer", do: "goto", path: "/orders/new" },
     2: { as: "buyer", do: "fill", target: { label: "Quantity" }, value: "2" },
-    3: { as: "buyer", do: "hover", target: { role: "heading", name: "New order" } },
+    3: { as: "buyer", expect: "visible", target: { role: "heading", name: "New order" } },
     4: { as: "buyer", do: "click", target: { role: "button", name: "Place order" } },
     5: { as: "buyer", expect: "visible", target: { testId: "order-number" } },
     6: { as: "clerk", do: "goto", path: "/inbox" },
-    7: { as: "clerk", do: "hover", target: { role: "heading", name: "Inbox" } },
+    7: { as: "clerk", expect: "visible", target: { role: "heading", name: "Inbox" } },
     8: { as: "clerk", expect: "visible", target: { text: "ORD-1" }, final: "handoff" },
   } as Record<number, Obj>;
   const EIGHT = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => S[n]);
   const CONTEXT = { context: { viewport: 1440, locale: "en-US", timezone: "UTC" } };
-  /** How the reproducing run failed its final: what a kept reduction must fail the same way. */
+  /** The whole list without its idle expects (3 and 7; 5 proves step 4). */
+  const SHORTER = [CONTEXT, S[1], S[2], S[4], S[5], S[6], S[8]];
+  /** How the reproducing run failed its final: what the shorter list must fail the same way. */
   const FAILED = { expected: "visible", observed: "absent", shownSha256: "same" };
   const has = (list: Obj[], step: Obj) => list.some((x) => JSON.stringify(x) === JSON.stringify(step));
   /** The candidate's reproducing run (run 1, exit 3, step 4 changed state), as runOnce records it. */
@@ -1155,202 +1164,117 @@ describe("argus-live minimize", () => {
     mkdirSync(t.dir(ref), { recursive: true });
     writeFileSync(join(t.dir(ref), "run-1.json"), JSON.stringify({ exit: 3, step: 8, ...failed, ms: 1, saved: {}, traces: [], changed }));
   };
-  /** A `once` answering 3 (failed as FAILED) exactly while steps 2 and 6 are both in its list, else 0; `force` overrides call k's exit. */
-  const essential = (force: Record<number, number> = {}) => {
+  /** A `once` failing the final as `failed` exactly while every step of `needs` is in its list, else answering `other`. */
+  const when = (needs: Obj[], failed: Obj = FAILED, other: Obj = { code: 0, result: { exit: 0 } }) => {
     const calls: Obj[] = [];
     const once = async (_main: string, _ref: string, opts: Obj) => {
       calls.push(opts);
-      const code = force[calls.length] ?? (has(opts.list, S[2]) && has(opts.list, S[6]) ? 3 : 0);
-      return { code, lines: ["fresh: instance 0123456789abcdef", code === 3 ? "REPRODUCED step=1 expected=visible observed=absent" : "NOT REPRODUCED"], result: { exit: code, ...(code === 3 ? FAILED : {}) } };
+      return needs.every((s) => has(opts.list, s)) ? { code: 3, lines: [], result: { exit: 3, ...failed } } : { lines: [], ...other };
     };
     return { once, calls };
   };
   const json = (t: ReturnType<typeof returned>, file: string) => JSON.parse(readFileSync(join(t.dir(t.refs[0]), file), "utf8"));
 
-  it("keeps the essential steps and every step it may not drop, to a fixpoint, and confirms", async () => {
+  it("drops every idle expect at once and confirms it in one run: no action is ever dropped", async () => {
     const t = returned([EIGHT]);
     reproduced(t, t.refs[0], [4]);
-    const s = essential();
+    const s = when([]);
     const r = await minimize(t.main, t.refs[0], { once: s.once });
-    expect(r.code).toBe(0);
-    expect(json(t, "min.json")).toEqual([CONTEXT, S[2], S[4], S[5], S[6], S[8]]);
-    const m = json(t, "minimize.json");
-    expect(m.tried).toEqual([
-      { label: "role buyer", exit: 0 },
-      { label: "step 7", exit: 3 },
-      { label: "step 6", exit: 0 },
-      { label: "step 3", exit: 3 },
-      { label: "step 2", exit: 0 },
-      { label: "step 1", exit: 3 },
-    ]);
-    expect(m).toMatchObject({ runs: 7, max: 12, stopped: "fixpoint", from: 8, to: 5, confirmed: true });
-    expect(r.lines.at(-1)).toBe(`minimized ${t.refs[0]}: steps 8 → 5, runs 7/12, stopped fixpoint, confirmed yes`);
-    // Only the tried labels and exits: no browser output.
-    expect(r.lines.slice(0, -1)).toEqual([...m.tried.map((x: Obj) => `try ${x.label}: exit ${x.exit}`), "confirm: exit 3"]);
-    // Each try is a run of its own, numbered after the reproducing run; the confirm run is the last.
-    expect(s.calls.map((c) => c.i)).toEqual([2, 3, 4, 5, 6, 7, 8]);
-    expect(s.calls.at(-1)!.list).toEqual(json(t, "min.json"));
+    expect(r).toEqual({ code: 0, lines: ["confirm: exit 3", `minimized ${t.refs[0]}: steps 8 → 6, runs 1/4, stopped no, confirmed yes`] });
+    // One run, numbered after the reproducing one.
+    expect(s.calls.map((c) => [c.i, c.list])).toEqual([[2, SHORTER]]);
+    expect(json(t, "min.json")).toEqual(SHORTER);
+    expect(json(t, "minimize.json")).toEqual({ runs: 1, max: 4, stopped: "no", from: 8, to: 6, confirmed: true, dropped: [3, 7] });
     expect(statSync(join(t.dir(t.refs[0]), "min.json")).mode & 0o777).toBe(0o600);
   });
 
-  it("stops at its budget, one run kept for the confirm; an unconfirmed result is not written", async () => {
+  it("a shorter list that does not reproduce, breaks its path or fails another way is not kept: the whole list is filed", async () => {
+    for (const other of [{ code: 0, result: { exit: 0 } }, { code: 2, result: { exit: 2 } }, { code: 3, result: { exit: 3, ...FAILED, shownSha256: "other" } }]) {
+      const t = returned([EIGHT]);
+      reproduced(t, t.refs[0], [4]);
+      const r = await minimize(t.main, t.refs[0], { once: when([S[3]], FAILED, other).once });
+      expect(r).toEqual({ code: 0, lines: [`confirm: exit ${other.code}`, `minimized ${t.refs[0]}: steps 8 → 8, runs 1/4, stopped no, confirmed no`] });
+      expect(existsSync(join(t.dir(t.refs[0]), "min.json"))).toBe(false);
+    }
+  });
+
+  it("a min.json an earlier minimize left goes when this one confirms nothing", async () => {
     const t = returned([EIGHT]);
     reproduced(t, t.refs[0], [4]);
-    const s = essential();
-    const r = await minimize(t.main, t.refs[0], { once: s.once, max: 3 });
-    expect(json(t, "minimize.json")).toMatchObject({ runs: 3, max: 3, stopped: "budget", tried: [{ label: "role buyer", exit: 0 }, { label: "step 7", exit: 3 }], confirmed: true });
-    expect(json(t, "min.json")).toEqual([CONTEXT, ...EIGHT.filter((x) => x !== S[7])]);
-    expect(r.lines.at(-1)).toBe(`minimized ${t.refs[0]}: steps 8 → 7, runs 3/3, stopped budget, confirmed yes`);
-    const no = essential({ 3: 0 });
-    const u = await minimize(t.main, t.refs[0], { once: no.once, max: 3 });
-    expect(u.lines.at(-1)).toBe(`minimized ${t.refs[0]}: steps 8 → 7, runs 3/3, stopped budget, confirmed no`);
+    writeFileSync(join(t.dir(t.refs[0]), "min.json"), "[]");
+    await minimize(t.main, t.refs[0], { once: when([S[3]]).once });
     expect(existsSync(join(t.dir(t.refs[0]), "min.json"))).toBe(false);
   });
 
-  it("a reduction that fails its final another way is not kept", async () => {
-    const t = returned([EIGHT]);
-    reproduced(t, t.refs[0], [4]);
-    // Every run reproduces, but what the final saw differs from the reproducing run's (a reversal without its cancel).
-    const other = async () => ({ code: 3, lines: ["REPRODUCED step=1 expected=visible observed=absent"], result: { exit: 3, ...FAILED, shownSha256: "other" } });
-    const r = await minimize(t.main, t.refs[0], { once: other });
-    const m = json(t, "minimize.json");
-    expect(m.tried.every((x: Obj) => x.exit === 3)).toBe(true);
-    expect([m.from, m.to, m.confirmed]).toEqual([8, 8, false]);
-    expect(r.lines.at(-1)).toBe(`minimized ${t.refs[0]}: steps 8 → 8, runs 7/12, stopped fixpoint, confirmed no`);
-  });
-
-  it("never tries a trigger or the final; a reduction the static checks refuse costs no run", async () => {
-    const example10 = [
-      CONTEXT,
-      { as: "customer", do: "goto", path: "/orders/new" },
-      { as: "customer", do: "fill", target: { label: "Quantity" }, value: "2" },
-      { as: "customer", do: "click", target: { role: "button", name: "Place order" } },
-      { as: "customer", do: "read", target: { testId: "order-number" }, save: "order" },
-      { as: "customer", expect: "visible", target: { text: "{{order}}" } },
-      { as: "system", do: "trigger", name: "payment-settles", values: ["{{order}}"] },
-      { as: "customer", expect: "fact-equals", marker: "{{order}}", field: "status", value: "paid" },
-      { as: "sales", do: "goto", path: "/" },
-      { as: "sales", expect: "visible", target: { text: "{{order}}" }, final: "handoff" },
-    ];
-    const t = returned([example10]);
+  it("a repro with no idle expect costs no run", async () => {
+    const t = returned([EIGHT.filter((s) => s !== S[3] && s !== S[7])]);
     reproduced(t, t.refs[0], [3]);
-    const calls: Obj[] = [];
-    const always = async (_m: string, _r: string, opts: Obj) => {
-      calls.push(opts);
-      return { code: 3, lines: ["REPRODUCED step=1 expected=visible observed=absent"], result: { exit: 3, ...FAILED } };
-    };
-    const r = await minimize(t.main, t.refs[0], { once: always });
-    const labels = json(t, "minimize.json").tried.map((x: Obj) => x.label);
-    expect(labels).not.toContain("step 6");
-    expect(labels).not.toContain("step 9");
-    // Dropping customer, or the read that saves {{order}}, leaves a placeholder no read saves: skipped without a run.
-    expect(json(t, "minimize.json").tried.filter((x: Obj) => x.exit === null).map((x: Obj) => x.label)).toEqual(["role customer", "step 4"]);
-    expect(r.lines).toContain("try role customer: skipped (the static checks refuse it)");
-    expect(calls).toHaveLength(json(t, "minimize.json").runs);
+    const s = when([]);
+    const r = await minimize(t.main, t.refs[0], { once: s.once });
+    expect(r).toEqual({ code: 0, lines: [`minimized ${t.refs[0]}: steps 6 → 6, runs 0/4, stopped no, confirmed no`] });
+    expect(s.calls).toEqual([]);
   });
 
-  it("stops before a try once the cycle is down, or too little of its deadline is left", async () => {
+  it("stops before its run once too little of its deadline is left", async () => {
     const t = returned([EIGHT]);
     reproduced(t, t.refs[0], [4]);
-    const s = essential();
-    // The cycle goes down after the second try: no third try, no confirm run, nothing written as minimized.
-    const once = async (m: string, r: string, opts: Obj) => {
-      const a = await s.once(m, r, opts);
-      if (s.calls.length === 2) rmSync(join(t.main, ".argus/live/lock.json"));
-      return a;
-    };
-    const r = await minimize(t.main, t.refs[0], { once });
-    expect(r.code).toBe(2);
-    expect(r.lines).toEqual(["try role buyer: exit 0", "try step 7: exit 3", `minimized ${t.refs[0]}: steps 8 → 7, runs 2/12, stopped down, confirmed no`]);
-    expect(json(t, "minimize.json")).toMatchObject({ runs: 2, stopped: "down", confirmed: false });
-    expect(existsSync(join(t.dir(t.refs[0]), "min.json"))).toBe(false);
-    // A deadline closer than the longest run so far (a minute at least): stopped before the first try.
-    const u = returned([EIGHT]);
-    reproduced(u, u.refs[0], [4]);
-    setLock(u.main, { ...u.lock, deadline: now() + 30 });
-    const none = essential();
-    const d = await minimize(u.main, u.refs[0], { once: none.once });
-    expect([d.code, d.lines]).toEqual([2, [`minimized ${u.refs[0]}: steps 8 → 8, runs 0/12, stopped deadline, confirmed no`]]);
-    expect(none.calls).toEqual([]);
+    setLock(t.main, { ...t.lock, deadline: now() + 30 });
+    const s = when([]);
+    expect(await minimize(t.main, t.refs[0], { once: s.once })).toEqual({ code: 2, lines: [`minimized ${t.refs[0]}: steps 8 → 8, runs 0/4, stopped deadline, confirmed no`] });
+    expect(s.calls).toEqual([]);
   });
 
   it("refuses a candidate that never reproduced", async () => {
     const t = returned([EIGHT]);
-    await expect(minimize(t.main, t.refs[0], { once: essential().once })).rejects.toThrow(`refused: repro: ${t.refs[0]} has no reproducing run (repro ${t.refs[0]} first)`);
+    await expect(minimize(t.main, t.refs[0], { once: when([]).once })).rejects.toThrow(`refused: repro: ${t.refs[0]} has no reproducing run (repro ${t.refs[0]} first)`);
   });
 
   describe("the step a claim is about", () => {
-    /** Reproduces (exit 3, FAILED) while steps 2 and 6 are in the list, and, when `needs` is given, that step too. */
-    const when = (needs: Obj | null, failed: Obj = FAILED) => {
-      const calls: Obj[] = [];
-      const once = async (_main: string, _ref: string, opts: Obj) => {
-        calls.push(opts);
-        const code = has(opts.list, S[2]) && has(opts.list, S[6]) && (!needs || has(opts.list, needs)) ? 3 : 0;
-        return { code, lines: [code === 3 ? "REPRODUCED step=1 expected=visible observed=absent" : "NOT REPRODUCED"], result: { exit: code, ...(code === 3 ? failed : {}) } };
-      };
-      return { once, calls };
-    };
-
-    it("never drops it; a unit that holds it costs no run", async () => {
-      const t = returned([EIGHT], [4]);
-      reproduced(t, t.refs[0], [4]);
-      const s = when(null);
-      const r = await minimize(t.main, t.refs[0], { once: s.once });
-      const m = json(t, "minimize.json");
-      expect(m.tried).toEqual([
-        { label: "role buyer", exit: null },
-        { label: "step 7", exit: 3 },
-        { label: "step 6", exit: 0 },
-        { label: "step 3", exit: 3 },
-        { label: "step 2", exit: 0 },
-        { label: "step 1", exit: 3 },
-      ]);
-      expect(r.lines).toContain("try role buyer: skipped (it holds the key step 4)");
-      expect(json(t, "min.json")).toEqual([CONTEXT, S[2], S[4], S[5], S[6], S[8]]);
-      // Every try keeps step 4; only the control, the last run, lacks it.
-      expect(s.calls.slice(0, -1).every((c) => has(c.list, S[4]))).toBe(true);
-    });
-
     // A final asserting that a bad thing is absent: failing it without the key step means the bad thing shows without it.
     const HIDDEN = { as: "clerk", expect: "hidden", target: { text: "ORD-1" }, final: "orphaned-work" };
     const FAILED_HIDDEN = { expected: "hidden", observed: "present", shownSha256: "same" };
+    const keyed = (list: Obj[] = EIGHT, key = 4, failed: Obj = FAILED) => {
+      const t = returned([list], [key]);
+      reproduced(t, t.refs[0], [key], failed);
+      return t;
+    };
 
-    it("runs the minimized repro once without it: a final asserting something absent that still fails is not discriminating", async () => {
-      const t = returned([[...EIGHT.slice(0, 7), HIDDEN]], [4]);
-      reproduced(t, t.refs[0], [4], FAILED_HIDDEN);
-      const s = when(null, FAILED_HIDDEN);
+    it("runs the shorter repro once without it: a final asserting something absent that still fails is not discriminating", async () => {
+      const t = keyed([...EIGHT.slice(0, 7), HIDDEN], 4, FAILED_HIDDEN);
+      const s = when([], FAILED_HIDDEN);
       const r = await minimize(t.main, t.refs[0], { once: s.once });
-      // The control is the last run: the minimized list without step 4 and its proving expect 5.
-      expect(s.calls.at(-1)!.list).toEqual([CONTEXT, S[2], S[6], HIDDEN]);
-      expect(r.lines.slice(-3)).toEqual(["control: exit 3", expect.stringMatching(/^minimized /), "not discriminating: the outcome shows without step 4"]);
+      // The control is the last run: the shorter list without step 4 and its proving expect 5.
+      expect(s.calls.map((c) => c.list)).toEqual([[...SHORTER.slice(0, -1), HIDDEN], [CONTEXT, S[1], S[2], S[6], HIDDEN]]);
+      expect(r.lines).toEqual(["confirm: exit 3", "control: exit 3", expect.stringMatching(/^minimized .*, runs 2\/4, /), "not discriminating: the outcome shows without step 4"]);
       expect(r.code).toBe(0);
       expect(json(t, "minimize.json")).toMatchObject({ confirmed: true, key_step: 4, control: "shows" });
     });
 
-    it("a final waiting for an effect the key step should make is uninformative when it fails without it", async () => {
-      const t = returned([EIGHT], [4]);
-      reproduced(t, t.refs[0], [4]);
-      const s = when(null);
+    it("the control runs on the whole list when the shorter one was not confirmed", async () => {
+      const t = keyed([...EIGHT.slice(0, 7), HIDDEN], 4, FAILED_HIDDEN);
+      const s = when([S[3]], FAILED_HIDDEN);
       const r = await minimize(t.main, t.refs[0], { once: s.once });
-      expect(s.calls.at(-1)!.list).toEqual([CONTEXT, S[2], S[6], S[8]]);
+      expect(s.calls.at(-1)!.list).toEqual([CONTEXT, S[1], S[2], S[3], S[6], S[7], HIDDEN]);
+      expect(r.lines.at(-1)).toBe("not discriminating: the outcome shows without step 4");
+      expect(json(t, "minimize.json")).toMatchObject({ confirmed: false, control: "shows" });
+    });
+
+    it("a final waiting for an effect the key step should make is uninformative when it fails without it", async () => {
+      const t = keyed();
+      const r = await minimize(t.main, t.refs[0], { once: when([]).once });
       expect(r.lines.slice(-3)).toEqual(["control: exit 3", expect.stringMatching(/^minimized /), "control uninformative: the outcome is an effect step 4 should make, missing without it too"]);
       expect(r.code).toBe(0);
       expect(json(t, "minimize.json")).toMatchObject({ confirmed: true, key_step: 4, control: "uninformative" });
     });
 
     it("the same expectation kind is not enough: another observed outcome without the key step is undecided; the page text is not compared", async () => {
-      const t = returned([EIGHT], [4]);
-      reproduced(t, t.refs[0], [4]);
-      const s = when(null);
-      const other = (observed: string, shownSha256: string) => async (m: string, r: string, opts: Obj) => {
-        const a = await s.once(m, r, opts);
-        return has(opts.list, S[4]) ? a : { ...a, result: { ...a.result, observed, shownSha256 } };
-      };
-      const a = await minimize(t.main, t.refs[0], { once: other("disabled", "same") });
+      const t = keyed();
+      const without = (observed: string, shownSha256: string) => when([S[4]], FAILED, { code: 3, result: { exit: 3, ...FAILED, observed, shownSha256 } }).once;
+      const a = await minimize(t.main, t.refs[0], { once: without("disabled", "same") });
       expect(a.lines.at(-1)).toBe("control undecided: the final failed another way without step 4");
       expect(json(t, "minimize.json")).toMatchObject({ control: "undecided" });
       // Dynamic text (a timestamp, an id) changes the digest only: the same outcome.
-      const b = await minimize(t.main, t.refs[0], { once: other("absent", "other") });
+      const b = await minimize(t.main, t.refs[0], { once: without("absent", "other") });
       expect(b.lines.at(-1)).toBe("control uninformative: the outcome is an effect step 4 should make, missing without it too");
     });
 
@@ -1358,80 +1282,113 @@ describe("argus-live minimize", () => {
       const goto = { as: "buyer", do: "goto", path: "/orders/new" };
       const click = { as: "buyer", do: "click", target: { role: "button", name: "Place order" } };
       const final = { as: "buyer", expect: "visible", target: { testId: "order-number" }, final: "handoff" };
-      const t = returned([[goto, click, final]], [2]);
-      reproduced(t, t.refs[0], [2]);
-      const calls: Obj[] = [];
-      const once = async (_m: string, _r: string, opts: Obj) => {
-        calls.push(opts);
-        const code = has(opts.list, goto) && has(opts.list, click) ? 3 : 0;
-        return { code, lines: [code === 3 ? "REPRODUCED step=1 expected=visible observed=absent" : "NOT REPRODUCED"], result: { exit: code, ...(code === 3 ? FAILED : {}) } };
-      };
-      const r = await minimize(t.main, t.refs[0], { once });
-      expect(calls.at(-1)!.list).toEqual([CONTEXT, goto, final]);
+      const t = keyed([goto, click, final], 2);
+      const s = when([goto, click]);
+      const r = await minimize(t.main, t.refs[0], { once: s.once });
+      expect(s.calls.map((c) => c.list)).toEqual([[CONTEXT, goto, final]]);
       expect(r.lines.at(-1)).toBe("discriminating: the outcome does not show without step 2");
       expect(json(t, "minimize.json")).toMatchObject({ key_step: 2, control: "discriminates" });
     });
 
     it("a repro the outcome needs step 4 for discriminates", async () => {
-      const t = returned([EIGHT], [4]);
-      reproduced(t, t.refs[0], [4]);
-      const s = when(S[4]);
-      const r = await minimize(t.main, t.refs[0], { once: s.once });
+      const t = keyed();
+      const r = await minimize(t.main, t.refs[0], { once: when([S[4]]).once });
       expect(r.lines.slice(-3)).toEqual(["control: exit 0", expect.stringMatching(/^minimized /), "discriminating: the outcome does not show without step 4"]);
       expect(json(t, "minimize.json")).toMatchObject({ key_step: 4, control: "discriminates" });
     });
 
-    it("a control that cannot tell (a harness failure, or no run left) is undecided and says why", async () => {
-      const t = returned([EIGHT], [4]);
-      reproduced(t, t.refs[0], [4]);
-      const s = when(S[4]);
-      const harness = async (m: string, r: string, opts: Obj) => (has(opts.list, S[4]) ? s.once(m, r, opts) : { code: 2, lines: ["HARNESS: step 2 missing target"], result: { exit: 2 } });
-      const r = await minimize(t.main, t.refs[0], { once: harness });
+    it("a control that broke on its path is undecided and says why", async () => {
+      const t = keyed();
+      const r = await minimize(t.main, t.refs[0], { once: when([S[4]], FAILED, { code: 2, result: { exit: 2 } }).once });
       expect(r.lines.at(-1)).toBe("control undecided: the run without step 4 exited 2");
       expect(json(t, "minimize.json")).toMatchObject({ control: "undecided" });
-      // A budget that leaves no run for it: the tries stop one earlier, and still none is left when max is small.
-      const u = returned([EIGHT], [4]);
-      reproduced(u, u.refs[0], [4]);
-      const n = when(S[4]);
-      const b = await minimize(u.main, u.refs[0], { once: n.once, max: 1 });
-      expect(json(u, "minimize.json")).toMatchObject({ runs: 1, max: 1, control: "undecided" });
-      expect(b.lines.at(-1)).toBe("control undecided: no run left");
+    });
+
+    it("a step that stood on the key step breaks the control: it runs again without that step, so the verdict still blocks filing", async () => {
+      const details = { as: "buyer", do: "click", target: { role: "link", name: "Details" } };
+      const list = [S[1], S[4], S[5], details, S[6], HIDDEN];
+      const broke = (s: ReturnType<typeof when>) => async (m: string, r: string, opts: Obj) => {
+        const a = await s.once(m, r, opts);
+        return has(opts.list, details) && !has(opts.list, S[4]) ? { code: 2, lines: [], result: { exit: 2, step: 2 } } : a;
+      };
+      const t = keyed(list, 2, FAILED_HIDDEN);
+      const s = when([], FAILED_HIDDEN);
+      const r = await minimize(t.main, t.refs[0], { once: broke(s) });
+      // The whole list has no idle expect: the control, then the control without the Details click.
+      expect(s.calls.map((c) => c.list)).toEqual([[CONTEXT, S[1], details, S[6], HIDDEN], [CONTEXT, S[1], S[6], HIDDEN]]);
+      expect(r.lines).toEqual(["control: exit 2", "control: exit 3", expect.stringMatching(/^minimized .*, runs 2\/4, /), "not discriminating: the outcome shows without step 2"]);
+      // Passing without more than the key step says nothing of the key step alone.
+      const u = keyed(list, 2, FAILED_HIDDEN);
+      const passes = await minimize(u.main, u.refs[0], { once: broke(when([S[4]], FAILED_HIDDEN)) });
+      expect(passes.lines.at(-1)).toBe("control undecided: only the run without step 2 and the steps standing on it passes");
+      // The owner's limit holds.
+      const v = keyed(list, 2, FAILED_HIDDEN);
+      const one = await minimize(v.main, v.refs[0], { once: broke(when([], FAILED_HIDDEN)), max: 1 });
+      expect(one.lines.at(-1)).toBe("control undecided: the run without step 2 exited 2");
+    });
+
+    it("an expect the static checks need stays: an interrupted-flow repro is still shortened", async () => {
+      const list = [S[1], S[3], { as: "buyer", expect: "no-error" }, { as: "buyer", expect: "count", target: { testId: "x" }, value: 1, final: "interrupted-flow" }];
+      const t = returned([list]);
+      reproduced(t, t.refs[0], []);
+      const s = when([]);
+      await minimize(t.main, t.refs[0], { once: s.once });
+      expect(s.calls.map((c) => c.list)).toEqual([[CONTEXT, S[1], list[2], list[3]]]);
+    });
+
+    it("a stop before any run is exit 2 with no idle expect too", async () => {
+      const t = keyed(EIGHT.filter((s) => s !== S[3] && s !== S[7]), 3);
+      setLock(t.main, { ...t.lock, deadline: now() + 30 });
+      expect((await minimize(t.main, t.refs[0], { once: when([]).once })).code).toBe(2);
+    });
+
+    it("one run allowed is the control's: the whole list is filed, and still controlled", async () => {
+      const t = keyed();
+      const s = when([S[4]]);
+      const r = await minimize(t.main, t.refs[0], { once: s.once, max: 1 });
+      expect(s.calls.map((c) => c.list)).toEqual([[CONTEXT, S[1], S[2], S[3], S[6], S[7], S[8]]]);
+      expect(r.lines).toEqual(["control: exit 0", `minimized ${t.refs[0]}: steps 8 → 8, runs 1/1, stopped budget, confirmed no`, "discriminating: the outcome does not show without step 4"]);
     });
 
     it("a deadline too close for the control leaves it undecided and the confirmed result stands; exit 0", async () => {
-      const t = returned([EIGHT], [4]);
-      reproduced(t, t.refs[0], [4]);
-      const s = when(S[4]);
+      const t = keyed();
+      const s = when([]);
       const once = async (m: string, r: string, opts: Obj) => {
-        const a = await s.once(m, r, opts);
-        if (a.lines[0] === "REPRODUCED step=1 expected=visible observed=absent" && s.calls.length === 6) setLock(t.main, { ...t.lock, deadline: now() + 30 });
-        return a;
+        setLock(t.main, { ...t.lock, deadline: now() + 30 });
+        return s.once(m, r, opts);
       };
       const r = await minimize(t.main, t.refs[0], { once });
+      expect(s.calls).toHaveLength(1);
       expect(r.code).toBe(0);
       expect(r.lines.at(-1)).toBe("control undecided: stopped deadline");
       expect(json(t, "minimize.json")).toMatchObject({ confirmed: true, control: "undecided" });
     });
 
-    it("a stop before the confirm is still exit 2", async () => {
-      const t = returned([EIGHT], [4]);
-      reproduced(t, t.refs[0], [4]);
-      const s = when(S[4]);
+    it("the cycle going down during the confirm leaves the control undecided", async () => {
+      const t = keyed();
+      const s = when([]);
       const once = async (m: string, r: string, opts: Obj) => {
-        const a = await s.once(m, r, opts);
-        if (s.calls.length === 2) setLock(t.main, { ...t.lock, deadline: now() + 30 });
-        return a;
+        rmSync(join(t.main, ".argus/live/lock.json"));
+        return s.once(m, r, opts);
       };
       const r = await minimize(t.main, t.refs[0], { once });
-      expect(r.code).toBe(2);
-      expect(json(t, "minimize.json")).toMatchObject({ stopped: "deadline", confirmed: false });
+      expect(s.calls).toHaveLength(1);
+      expect(r.lines.at(-1)).toBe("control undecided: stopped down");
     });
 
-    it("a candidate with no key step is minimized as before, with no control", async () => {
+    it("a stop before the confirm is still exit 2", async () => {
+      const t = keyed();
+      setLock(t.main, { ...t.lock, deadline: now() + 30 });
+      const s = when([]);
+      const r = await minimize(t.main, t.refs[0], { once: s.once });
+      expect([r.code, s.calls]).toEqual([2, []]);
+      expect(json(t, "minimize.json")).toMatchObject({ stopped: "deadline", confirmed: false, control: "undecided" });
+    });
+
+    it("a candidate with no key step has no control", async () => {
       const t = returned([EIGHT]);
       reproduced(t, t.refs[0], [4]);
-      const s = when(null);
-      const r = await minimize(t.main, t.refs[0], { once: s.once });
+      const r = await minimize(t.main, t.refs[0], { once: when([]).once });
       expect(r.lines.some((l) => /control|discriminating/.test(l))).toBe(false);
       expect(json(t, "minimize.json")).not.toHaveProperty("control");
     });

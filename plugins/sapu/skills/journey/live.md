@@ -48,7 +48,7 @@
   },
   "viewports": [1440, 390],
   "settle_ms": 10000,
-  "limits": { "max_cycle_minutes": 45, "max_parallel_journeys": 2, "live_health_timeout_s": 120, "explorer_pw_calls": 120, "minimize_runs": 12 }
+  "limits": { "max_cycle_minutes": 45, "max_parallel_journeys": 2, "live_health_timeout_s": 120, "explorer_pw_calls": 120, "minimize_runs": 4 }
 }
 ```
 
@@ -85,7 +85,7 @@ Required: `start`, `base_url`, `login_url`, `logged_in`, `store`, `store_check`,
 - `max_parallel_journeys` — the journeys SELECT picks per cycle (2 when unset).
 - `live_health_timeout_s` — bounds each health wait and each `store_check`.
 - `explorer_pw_calls` — 1 to 10000: an explorer token's `pw` budget; past it every call answers `BUDGET`.
-- `minimize_runs` — the runs `repro --minimize` may spend on one candidate.
+- `minimize_runs` — one candidate's `repro --minimize` runs, 4 at most.
 
 ## A start entry
 

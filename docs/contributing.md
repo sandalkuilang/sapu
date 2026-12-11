@@ -101,6 +101,7 @@ The journey lane's taste and usability pass ([Install and use](usage.md#the-tast
 | `argus-live-codeproj.mjs` | Split from `-codegen`: the suite's projects and check registry, including the `taste` project and its single reporter. |
 | `argus-live-browser.mjs`, `-session.mjs` | `PAGE_INIT` (the signal script, the init payload of every lane document's own world), `TASTE_WORLD` (the recorders), and the recorder that writes `<run>/taste/`. |
 | `argus-live-world.mjs` | The recorders' isolated world: `WORLD_INSTALL` (the session hook's, through a CDP session a page, with the driver's request timing), `WORLD_EVAL` (every read of the recorders), and `EASE_NET`, the request wrappers for the page's own world the suite uses. |
+| `argus-live-chain.mjs` | `begin`, `prove`, `taste confirm --all` and `close`: a cycle's fixed sequences, each step the command itself in its own process, so every gate answers as it does alone. |
 | `argus-live-timing.mjs` | Where a journey cycle's time and an explorer's calls go: `<run>/logs/timing.jsonl`, numbers and names only. `live down` ends with its one line (`time=total:…`), `live report` holds it as `## Time and calls`. |
 | `argus-live-propose.mjs` | The workflow's `taste` job and `TASTE_SUMMARY`, the scorecard it writes. |
 

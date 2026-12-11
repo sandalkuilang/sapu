@@ -440,7 +440,7 @@ describe("argus-live repro — one run", () => {
     const t = await reproCycle([
       [...signUp, { as: "buyer.2", do: "login", user: "{{marker}}@example.test", password: "pw-{{marker}}" }, { as: "buyer.2", expect: "visible", target: { text: "Signed in as" } }, { as: "buyer.2", expect: "visible", target: { role: "heading", name: "Welcome" }, final: "discoverability" }],
       [{ as: "buyer.2", do: "login", user: "{{marker}}@example.test", password: "pw-never-{{marker}}" }, { as: "buyer.2", expect: "visible", target: { text: "Signed in as" } }, { as: "buyer.2", expect: "visible", target: { role: "heading", name: "Welcome" }, final: "discoverability" }],
-    ], [4]); // anon.1's Sign up: minimize could drop anon whole
+    ], [4]); // anon.1's Sign up: anon acts besides the final's role
     const ok = t.repro(t.refs[0]);
     expect(ok.code, `${ok.lines.join(" | ")} ${ok.last} ${ok.err}`).toBe(0);
     expect(ok.lines).toContain("step 6 buyer.2 login: ok");
@@ -496,10 +496,10 @@ describe("argus-live repro — one run", () => {
 
   describe("argus-live — findings end to end", () => {
     // One cycle, every command spawned as the orchestrator and the explorer's Bash run them. The minimize
-    // part is the padded reversal repro (its budget, limits.minimize_runs 6, is the repro cycle's).
+    // part is the padded reversal repro (the repro cycle's limits.minimize_runs 6 is above the most it spends, 4).
     it("a candidate goes from an explorer's submit to a filed issue, and down leaves no secret outside the ledger", async () => {
       const reversal = ORACLE_REPROS.find(([d]) => d === "double-release")![1];
-      // Padding after the cancel's proving expect, where minimize starts (from the last step back): a hover, a goto with its url expect, a read nobody uses.
+      // Padding after the cancel's proving expect: a hover, a goto with its url expect (the one minimize drops), a read nobody uses.
       const padded = [
         ...reversal.slice(0, -1),
         { as: "buyer.1", do: "hover", target: { testId: "order-number" } },
@@ -541,36 +541,26 @@ describe("argus-live repro — one run", () => {
       const sid = Object.keys(sessions).find((k) => sessions[k].user === "buyer1@example.test" && cookies.includes(k))!;
       expect(sid).toMatch(/^[0-9a-f]{32}$/);
 
-      // Two of two: run 1 and run 2 each reproduce, the verdict last.
+      // The chain: two of two (run 1 and run 2 each reproduce), minimize, the RED test, the saved values;
+      // what the commands said themselves, and of the runs' own lines only what the final expected and observed, fenced.
       const ref = "1.1.1";
-      const r = c.cli("repro", ref);
-      expect(r.code, `${r.out} ${r.err}`).toBe(3);
+      const r = c.cli("prove", ref);
+      expect(r.code, `${r.out} ${r.err}`).toBe(0);
       const lines = r.out.trimEnd().split("\n");
-      expect(lines.some((l) => l.startsWith("run 1 step "))).toBe(true);
-      expect(lines.some((l) => l.startsWith("run 2 step "))).toBe(true);
-      expect(lines.at(-1)).toMatch(REPRODUCED);
+      expect(lines.some((l) => /^run \d /.test(l))).toBe(false);
+      expect(lines[0].startsWith(`${ref}: `)).toBe(true);
+      expect(lines[0].slice(ref.length + 2)).toMatch(REPRODUCED);
+      expect(lines.slice(1, 5)).toEqual([expect.stringMatching(/^<<<PAGE-/), expect.stringMatching(/^expected: /), 'observed: {"observed":"differs","shown":12}', expect.stringMatching(/^PAGE-\S+>>>$/)]);
+      expect(lines.slice(5, 8)).toEqual([`${ref}: confirm: exit 3`, `${ref}: minimized ${ref}: steps 14 → 13, runs 1/4, stopped no, confirmed yes`, expect.stringMatching(/^1\.1\.1: red test: /)]);
+      expect(c.cli("taste", "judge").out.split("\n").some((l: string) => l.startsWith(`taste judge ${runId}: `))).toBe(true);
       const dir = join(runDir, "repro", ref);
       const record = (i: number) => JSON.parse(readFileSync(join(dir, `run-${i}.json`), "utf8"));
       expect([record(1).exit, record(2).exit]).toEqual([3, 3]);
 
-      // Minimize: only labels and exits; the four pads dropped; the cancel with its expect still fails the
-      // final, but another way (the stock 4 under, not 4 over), so it stays.
-      const m = c.cli("repro", ref, "--minimize");
-      expect(m.code, m.err).toBe(0);
-      expect(m.out.trimEnd().split("\n")).toEqual([
-        "try step 13: exit 3",
-        "try step 12: exit 3",
-        "try step 11: exit 3",
-        "try step 10: exit 3",
-        "try steps 8+9: exit 3",
-        "confirm: exit 3",
-        `minimized ${ref}: steps 14 → 10, runs 6/6, stopped budget, confirmed yes`,
-      ]);
-      expect(JSON.parse(readFileSync(join(dir, "min.json"), "utf8"))).toEqual([{ context: { viewport: 1440, locale: "en-US", timezone: "UTC" } }, ...reversal]);
-      // The minimized list on a run of its own (the confirm, run 8 after the two and five tries) fails as the reproducing run did.
-      expect(record(8)).toMatchObject({ exit: 3, reduced: true, expected: "fact-equals", observed: "differs", shownSha256: record(2).shownSha256 });
-      expect(record(7)).toMatchObject({ exit: 3, reduced: true });
-      expect(record(7).shownSha256).not.toBe(record(2).shownSha256);
+      // Minimize: only labels and exits; every expect nothing stands on dropped at once, in one run; no action is.
+      expect(JSON.parse(readFileSync(join(dir, "min.json"), "utf8"))).toEqual([{ context: { viewport: 1440, locale: "en-US", timezone: "UTC" } }, ...padded.filter((s: Obj) => s.expect !== "url")]);
+      // The minimized list on a run of its own (the confirm, run 3) fails as the reproducing run did.
+      expect(record(3)).toMatchObject({ exit: 3, reduced: true, expected: "fact-equals", observed: "differs", shownSha256: record(2).shownSha256 });
       // The candidate's own record is the whole list's, never a reduced one.
       expect(JSON.parse(readFileSync(join(dir, "repro.json"), "utf8")).repro).toEqual(padded);
 
@@ -582,7 +572,7 @@ describe("argus-live repro — one run", () => {
       expect(times.filter((x) => x.k === "pw").map((x) => x.verb)).toEqual(["goto", "goto", "fill", "click", "screenshot", "submit"]);
       expect(times.find((x) => x.verb === "goto")).toMatchObject({ slot: 1, gen: 1, code: 0, cut: 0, said: null });
       expect(times.find((x) => x.verb === "goto")!.cli).toBeGreaterThan(1);
-      expect(times.filter((x) => x.k === "run").map((x) => [x.p, x.of, x.code])).toEqual([...Array(2).fill(["repro", ref, 3]), ...Array(6).fill(["minimize", ref, 3])]);
+      expect(times.filter((x) => x.k === "run").map((x) => [x.p, x.of, x.code])).toEqual([...Array(2).fill(["repro", ref, 3]), ["minimize", ref, 3]]);
 
       // The RED test, from the confirmed min.json.
       const red = c.cli("repro", ref, "--test");
@@ -622,8 +612,9 @@ describe("argus-live repro — one run", () => {
       expect(create.body).toBe("A cancelled order puts its stock back twice.\n");
 
       // down: the ledger and the candidate's records kept; no session file, slot state, lock or trace (every run exited 3); no process of the run.
-      const d = c.cli("down");
-      expect(d.code, d.err).toBe(0);
+      // Through `close`: whatever its other steps say, it takes this cycle down.
+      const d = c.cli("close", "--run", runId, "--cycle", "1");
+      expect(d.out, d.err).toContain(`cycle ${runId} is down\n`);
       expect(statSync(join(runDir, "logs/secrets.jsonl")).mode & 0o777).toBe(0o600);
       const files = (at: string): string[] => (existsSync(at) ? readdirSync(at, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(at, e.name)) : [join(at, e.name)])) : []);
       const left = files(runDir).map((f) => f.slice(runDir.length + 1));

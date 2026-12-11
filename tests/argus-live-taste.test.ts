@@ -527,7 +527,7 @@ describe("argus-live CLI — the taste verbs (spec §20.4, §20.5)", () => {
   it("the usage line names every taste verb", () => {
     const r = cli(committed(), "nonsense");
     expect(r.status).toBe(2);
-    for (const alt of [" | taste judge [--run <runId>] | ", " | taste confirm <row> | ", " | taste file [--run <runId>] | ", " | taste accept <rule> <key>"]) expect(r.stderr, alt).toContain(alt);
+    for (const alt of [" | taste judge [--run <runId>] | ", " | taste confirm <row>|--all | ", " | taste file [--run <runId>] | ", " | taste accept <rule> <key>"]) expect(r.stderr, alt).toContain(alt);
   }, 30_000);
 
   it("refuses a malformed taste line with the usage, before any lane runs", () => {

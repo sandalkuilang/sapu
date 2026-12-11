@@ -296,7 +296,7 @@ describe("argus-live CLI — phase 6's verbs", () => {
       " | smoke workflow | ",
       " | seed (--issue <n>|--doc <file>:<a>-<b>) | ",
       " | report [--run <runId>]",
-      " | slot <n> --map [--seed] | ",
+      " | slot <n> --map [--seed] [--wait] | ",
     ]) expect(r.stderr, alt).toContain(alt);
   }, 30_000);
 

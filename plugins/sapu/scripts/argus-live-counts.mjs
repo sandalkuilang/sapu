@@ -7,7 +7,7 @@
 import { sessionName } from "./argus-live-cli.mjs";
 import { runCode } from "./argus-live-login.mjs";
 import { browserHome } from "./argus-live-run.mjs";
-import { CLICKS, JUDGE_TARGET, targetFn } from "./argus-live-steps.mjs";
+import { CLICKS, JUDGE_TARGET, provingExpect, targetFn } from "./argus-live-steps.mjs";
 
 /** The most steps a note lists. */
 const LISTED = 8;
@@ -31,6 +31,7 @@ const WHY = {
   config: ".argus/live.json could not be read",
   repro: "the repro is not a valid repro",
   // The page as it stands now, not as the step met it (a form reset, a control gone): a hint, never a refusal.
+  unproved: "a click or press its account follows with no expect before its next action; if it changes state the repro stops there, unproved: add the expect that shows what it did",
   none: "an action's target matches nothing on the page as it stands now; check it still exists when the step runs",
 };
 /** Why an expectation cannot be judged where it stands → the note's text (the page now may differ from the step's: a note, never a refusal). */
@@ -134,6 +135,7 @@ export async function liveCounts(obj, { checks, run, runId, slot, js, cliRunner 
       steps = null;
     }
     if (!steps) return skip(checks ? "repro" : "config", i);
+    for (const s of steps) if (CLICKS.includes(s.do) && provingExpect(steps, s.n) === null) skip("unproved", i, s.n);
     for (const { s, page } of liveTargets(steps)) {
       const role = neverField(s);
       if (role) errors.push(`candidates[${i}].repro step ${s.n}: value-equals reads the value of an input, a textarea or a select, and a ${role} never is one; target the field itself, or use text-equals`);
@@ -168,6 +170,6 @@ export async function liveCounts(obj, { checks, run, runId, slot, js, cliRunner 
       else if (n === 1 && why) skip(why, j.i, j.s.n);
     });
   }
-  const notes = [...skipped].map(([why, rows]) => (why in UNJUDGED ? `note: cannot be judged on the live page (${UNJUDGED[why]})` : `note: not counted on the live page (${WHY[why]})`) + `: ${listed(rows)}`);
+  const notes = [...skipped].map(([why, rows]) => (why === "unproved" ? `note: ${WHY.unproved}` : why in UNJUDGED ? `note: cannot be judged on the live page (${UNJUDGED[why]})` : `note: not counted on the live page (${WHY[why]})`) + `: ${listed(rows)}`);
   return { errors, notes };
 }

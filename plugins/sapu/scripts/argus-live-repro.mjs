@@ -670,7 +670,7 @@ const API_READS = { "fact-equals": "live.facts", mail: "live.mail" };
  * Spec §19.14: the line `repro <ref> --test` adds after `red test:` for candidate `ref` → `api-level: suggested
  * (the final reads live.facts|live.mail)` when its final is a `fact-equals` or `mail` expectation (the defect is
  * observable through the app's facts or mail, so the issue suggests an API-level RED test beside the UI one),
- * else null. The final is the candidate's own: minimizing never drops it (reductions).
+ * else null. The final is the candidate's own: minimizing never drops it.
  */
 export function apiLevelHint(main, ref) {
   const { candidate } = reproRef(main, ref);

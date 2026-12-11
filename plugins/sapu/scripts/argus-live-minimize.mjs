@@ -1,6 +1,6 @@
 // argus-live-minimize.mjs — what the repro runner's two of two leads to (spec §10 "Minimize", "Issue body
-// additions"; decision 10): `minimize` drops one role or step at a time and keeps a drop only when the run
-// still fails its final the same way; `redTestFile` writes the Playwright test a sapu worker uses as its RED
+// additions"; decision 10): `minimize` drops the expects nothing stands on, keeps that only when a run still
+// fails its final the same way, and runs the negative control; `redTestFile` writes the Playwright test a sapu worker uses as its RED
 // test; `savedValues` shows what a run read as scrub would let it leave. Beside the runner, above it.
 import fs from "node:fs";
 import path from "node:path";
@@ -11,12 +11,15 @@ import { redTest } from "./argus-live-redtest.mjs";
 import { nextRun, reproRef, runNeedMs, runOnce, runRecords, walkingRefusal, writePrivate } from "./argus-live-repro.mjs";
 import { readRun } from "./argus-live-run.mjs";
 import { redactIds, scrubSecrets, verdictOf } from "./argus-live-scrub.mjs";
-import { changesState, parseRepro, provingExpect, reductions } from "./argus-live-steps.mjs";
+import { changesState, idleExpects, parseRepro, provingExpect } from "./argus-live-steps.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** The expectation kinds of a final that assert a bad thing is absent: failing one without the key step means the bad thing shows without it. */
 const ABSENT_KINDS = ["hidden", "no-error", "layout", "taste"];
+
+/** The most runs one minimize spends: the confirm of the shorter list, the negative control, and two more of it when a step that stood on the key step broke it. */
+const MAX_RUNS = 4;
 
 /** The repo's live config, expanded with the running cycle's ports (the static checks read it). */
 function liveOf(main) {
@@ -27,36 +30,38 @@ function liveOf(main) {
 }
 
 /**
- * Candidate `ref`'s repro minimized (spec §10 "Minimize"; decision 10) → `{code: 0, lines}`. Its base is the
- * newest run of the whole list that reproduced (refused without one): its `changed` names the click-family
- * steps that changed state, and how it failed its final (`expected`, `observed`, `shownSha256`) is what a
- * kept reduction must match. The removal units (`reductions`, numbered as the whole list is) are tried in
- * order, each once: a unit whose reduced list the static checks refuse is skipped without a run; any other
- * is one run of `once` with that list (`run-<i>.json` numbered after the candidate's records), kept only
- * when it exits 3 failing the final the same way. Runs stop at `max` (`limits.minimize_runs`, default 12),
- * one of them kept for a confirming run of the result; with no unit left untried it stopped at its
- * fixpoint. `min.json` (0600; the context element first) is written only when the confirm run failed the
- * same way; `minimize.json` `{runs, max, stopped, from, to, confirmed, tried: [{label, exit}]}` (`exit`
- * null for a skipped unit) always.
+ * Candidate `ref`'s repro minimized (spec §10 "Minimize"; decision 10) → `{code: 0, lines}`, in two runs of
+ * `once`, four at most (`run-<i>.json` numbered after the candidate's records; `limits.minimize_runs` may only
+ * lower it). Its base is the newest run of the whole list that reproduced (refused without one): its
+ * `changed` names the click-family steps that changed state, and how it failed its final (`expected`,
+ * `observed`, `shownSha256`) is what the shorter list must match.
  *
- * The step the claim is about (the candidate's `key_step`, a step number): a unit that drops it is skipped
- * without a run (`skipped (it holds the key step <n>)`), so no kept reduction lacks it, and one run is kept
- * for the negative control. After the confirm, the control: the list that will be filed (the minimized
- * one when confirmed, else the whole) without the key step and the expect that proves it (never the final),
- * run once. It ends the lines with one verdict. The run exits 0: `discriminating: the outcome does not show without
+ * Run 1, the confirm: the list without its idle expects (`idleExpects`, all at once; none, or a list the
+ * static checks refuse: no run). `min.json` (0600; the context element first) is written only when it exits 3
+ * failing the final the same way; else the whole list is the one filed. Dropping actions one at a time is not
+ * tried: each try is a whole restart, and most broke the path the next step stands on.
+ *
+ * Run 2, the negative control, for a candidate with a `key_step` (the step the claim is about): the list that
+ * will be filed (the shorter one when confirmed, else the whole) without the key step and the expect that
+ * proves it (never the final). When only one run may be spent, it is this one. It ends the lines
+ * with one verdict. The run exits 0: `discriminating: the outcome does not show without
  * step <n>`; it exits 3 failing the final as the reproducing run did (dynamic text aside): for a final asserting a
  * bad thing is absent (`hidden`, `no-error`, `layout`, `taste`) `not discriminating: the outcome shows
  * without step <n>` (the orchestrator does not file it as is), for any other kind (the final waits for an
  * effect the key step should make) `control uninformative: the outcome is an effect step <n> should make,
- * missing without it too` (filed as before). Else `control undecided: <why>` (no run left, stopped down or
+ * missing without it too` (filed as before). Else `control undecided: <why>` (stopped down or
  * deadline, the static checks refuse the list, the run exited 2, or the final failed another way).
- * `minimize.json` then also holds `key_step` and `control`
- * `"shows"|"discriminates"|"uninformative"|"undecided"`. Without a `key_step` nothing of this happens. Before each run (a try, the confirm or the control) the lock must still name the
- * candidate's run (else `stopped down`) with the longest run so far, a minute at least, left before its
- * deadline (else `stopped deadline`): a stop before or at the confirm means no confirm and exit 2; the
- * control alone stopped leaves the confirmed result and exit 0. Lines: `try <label>: exit <k>|skipped
- * (…)`, `confirm: exit <k>`, then `minimized <ref>: steps <a> → <b>, runs <k>/<max>, stopped
- * fixpoint|budget|down|deadline, confirmed yes|no`; never a page's text. → `{code: 0|2, lines}`.
+ * For a final that asserts absence, whose verdict decides filing, a control that broke at a step (exit 2) runs
+ * again, twice at most, without that step and its account's next ones up to a `goto` (they stood on the page
+ * the key step led to): exit 3 the same way is `not discriminating` still; anything else leaves it undecided.
+ *
+ * `minimize.json` `{runs, max, stopped, from, to, confirmed, dropped: [n…], key_step?, control?}` (`dropped`: the
+ * expects the confirm ran without; `control` `"shows"|"discriminates"|"uninformative"|"undecided"`) always. Before
+ * each run the lock must still name the candidate's run (else `stopped down`) with the longest run so far, a
+ * minute at least, left before its deadline (else `stopped deadline`): a stop before
+ * any run is exit 2; the control alone stopped leaves the confirmed result and exit 0. Lines: `confirm: exit <k>`, `control: exit
+ * <k>`, then `minimized <ref>: steps <a> → <b>, runs <k>/<max>, stopped no|budget|down|deadline, confirmed
+ * yes|no`; never a page's text. → `{code: 0|2, lines}`.
  */
 export async function minimize(main, ref, { once = runOnce, max = null, say = () => {}, ...opts } = {}) {
   const { runId, candidate, slotRec, dir } = reproRef(main, ref);
@@ -66,7 +71,7 @@ export async function minimize(main, ref, { once = runOnce, max = null, say = ()
   const base = records.filter((r) => isObj(r.rec) && r.rec.exit === 3 && !r.rec.reduced).at(-1);
   if (!base) throw new Error(`refused: repro: ${ref} has no reproducing run (repro ${ref} first)`);
   const live = liveOf(main);
-  const budget = max ?? (live.limits && live.limits.minimize_runs) ?? 12;
+  const budget = Math.min(MAX_RUNS, max ?? (live.limits && live.limits.minimize_runs) ?? MAX_RUNS);
   const at = { accounts: slotRec.accounts, live };
   const list = candidate.repro;
   const parsed = parseRepro(list, at);
@@ -109,104 +114,90 @@ export async function minimize(main, ref, { once = runOnce, max = null, say = ()
     if (!lock || lock.runId !== runId) return "down";
     return lock.deadline * 1000 - Date.now() < need ? "deadline" : null;
   };
-  let keep = new Set(parsed.steps.map((s) => s.n));
-  const tried = [];
-  const done = new Set();
+  const whole = new Set(parsed.steps.map((s) => s.n));
+  let keep = whole;
   let runs = 0;
-  let stopped = "fixpoint";
-  for (;;) {
-    const unit = reductions(parsed.steps.filter((s) => keep.has(s.n)), { changed: changed.filter((x) => keep.has(x)) }).find((u) => !done.has(u.label));
-    if (!unit) break;
-    if (runs >= budget - 1 - (key === null ? 0 : 1)) {
-      stopped = "budget";
-      break;
-    }
-    done.add(unit.label);
-    if (key !== null && unit.drop.includes(key)) {
-      tried.push({ label: unit.label, exit: null });
-      emit(`try ${unit.label}: skipped (it holds the key step ${key})`);
-      continue;
-    }
-    const without = new Set([...keep].filter((x) => !unit.drop.includes(x)));
-    const reduced = listOf(without);
-    try {
-      parseRepro(reduced, at);
-    } catch (e) {
-      if (!/^refused: /.test(e.message)) throw e;
-      tried.push({ label: unit.label, exit: null });
-      emit(`try ${unit.label}: skipped (the static checks refuse it)`);
-      continue;
-    }
-    const why = cannotRun();
-    if (why) {
-      stopped = why;
-      break;
-    }
-    runs += 1;
-    const r = await once(main, ref, { ...opts, list: reduced, i: next++ });
-    tried.push({ label: unit.label, exit: r.code });
-    emit(`try ${unit.label}: exit ${r.code}`);
-    if (sameFinal(r)) keep = without;
-  }
-  const result = listOf(keep);
+  let stopped = "no";
   let confirmed = false;
   const cutShort = () => stopped === "down" || stopped === "deadline";
-  if (!cutShort() && runs < budget) stopped = cannotRun() ?? stopped;
-  if (!cutShort() && runs < budget) {
-    runs += 1;
-    const c = await once(main, ref, { ...opts, list: result, i: next++ });
-    confirmed = sameFinal(c);
-    emit(`confirm: exit ${c.code}`);
+  const refuses = (l) => {
+    try {
+      parseRepro(l, at);
+      return false;
+    } catch (e) {
+      if (!/^refused: /.test(e.message)) throw e;
+      return true;
+    }
+  };
+  // An expect the static checks need (the `no-error` before an interrupted-flow final) stays.
+  const dropped = idleExpects(parsed.steps, { changed }).filter((x) => !refuses(listOf(new Set([...whole].filter((y) => y !== x)))));
+  const shorter = new Set([...whole].filter((x) => !dropped.includes(x)));
+  if (dropped.length && !refuses(listOf(shorter))) {
+    if (budget < (key === null ? 1 : 2)) stopped = "budget";
+    else stopped = cannotRun() ?? stopped;
+    if (stopped === "no") {
+      runs += 1;
+      const c = await once(main, ref, { ...opts, list: listOf(shorter), i: next++ });
+      confirmed = sameFinal(c);
+      if (confirmed) keep = shorter;
+      emit(`confirm: exit ${c.code}`);
+    }
   }
-  // Only a stop before or at the confirm is exit 2: the control stopping after it leaves the confirmed result standing.
-  const early = cutShort();
   // The negative control: what will be filed, without the key step and the expect proving it, must no longer fail its final the same way.
   let control = null;
   let why = null;
   if (key !== null) {
-    const filed = confirmed ? keep : new Set(parsed.steps.map((s) => s.n));
     if (!cutShort() && runs < budget) stopped = cannotRun() ?? stopped;
-    const present = parsed.steps.filter((s) => filed.has(s.n));
-    const changes = new Set(changed.filter((x) => filed.has(x)));
-    const without = new Set(filed);
+    const present = parsed.steps.filter((s) => keep.has(s.n));
+    const changes = new Set(changed.filter((x) => keep.has(x)));
+    const without = new Set(keep);
     without.delete(key);
     // The proving expect goes with the key step, never the final: a repro whose final proves the key step still runs.
     if (changesState(present.find((s) => s.n === key), changes)) {
       const prove = provingExpect(present, key, changes);
       if (prove !== null && prove !== parsed.steps.at(-1).n) without.delete(prove);
     }
-    const reduced = listOf(without);
-    let refused = false;
-    try {
-      parseRepro(reduced, at);
-    } catch (e) {
-      if (!/^refused: /.test(e.message)) throw e;
-      refused = true;
-    }
     if (cutShort()) why = `stopped ${stopped}`;
     else if (runs >= budget) why = "no run left";
-    else if (refused) why = `the static checks refuse the repro without step ${key}`;
+    else if (refuses(listOf(without))) why = `the static checks refuse the repro without step ${key}`;
     else {
-      runs += 1;
-      const c = await once(main, ref, { ...opts, list: reduced, i: next++ });
-      emit(`control: exit ${c.code}`);
-      if (c.code === 0) control = "discriminates";
+      const run = async () => {
+        runs += 1;
+        const r = await once(main, ref, { ...opts, list: listOf(without), i: next++ });
+        emit(`control: exit ${r.code}`);
+        return r;
+      };
+      let c = await run();
+      const absent = ABSENT_KINDS.includes(String(base.rec.expected).split(":")[0]);
+      let cut = false;
+      while (absent && c.code === 2 && runs < budget && !cannotRun()) {
+        const kept = parsed.steps.filter((s) => without.has(s.n));
+        const broke = kept[((c.result && c.result.step) ?? 0) - 1];
+        if (!broke || broke === parsed.steps.at(-1)) break;
+        const goto = kept.find((s) => s.n > broke.n && s.as === broke.as && s.do === "goto");
+        for (const s of kept.slice(0, -1)) if (s.n >= broke.n && s.as === broke.as && !(goto && s.n >= goto.n)) without.delete(s.n);
+        if (refuses(listOf(without))) break;
+        cut = true;
+        c = await run();
+      }
+      if (c.code === 0 && cut) why = `only the run without step ${key} and the steps standing on it passes`;
+      else if (c.code === 0) control = "discriminates";
       else if (c.code !== 3) why = `the run without step ${key} exited ${c.code}`;
-      else if (!sameOutcome(c)) why = `the final failed another way without step ${key}`;
-      else control = ABSENT_KINDS.includes(String(base.rec.expected).split(":")[0]) ? "shows" : "uninformative";
+      else if (!(cut ? sameFinal(c) : sameOutcome(c))) why = `the final failed another way without step ${key}`;
+      else control = absent ? "shows" : "uninformative";
     }
     control ??= "undecided";
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (confirmed) writePrivate(path.join(dir, "min.json"), `${JSON.stringify(result)}\n`);
+  if (confirmed) writePrivate(path.join(dir, "min.json"), `${JSON.stringify(listOf(keep))}\n`);
   const from = parsed.steps.length;
-  writePrivate(path.join(dir, "minimize.json"), `${JSON.stringify({ runs, max: budget, stopped, from, to: keep.size, confirmed, tried, ...(key === null ? {} : { key_step: key, control }) })}\n`);
+  writePrivate(path.join(dir, "minimize.json"), `${JSON.stringify({ runs, max: budget, stopped, from, to: keep.size, confirmed, dropped, ...(key === null ? {} : { key_step: key, control }) })}\n`);
   emit(`minimized ${ref}: steps ${from} → ${keep.size}, runs ${runs}/${budget}, stopped ${stopped}, confirmed ${confirmed ? "yes" : "no"}`);
   if (control === "shows") emit(`not discriminating: the outcome shows without step ${key}`);
   else if (control === "uninformative") emit(`control uninformative: the outcome is an effect step ${key} should make, missing without it too`);
   else if (control === "discriminates") emit(`discriminating: the outcome does not show without step ${key}`);
   else if (control !== null) emit(`control undecided: ${why}`);
-  return { code: early ? 2 : 0, lines };
+  return { code: cutShort() && runs === 0 ? 2 : 0, lines };
 }
 
 /**

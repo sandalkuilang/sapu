@@ -135,16 +135,16 @@ export function validateReturn(obj, { journey, accounts, outFiles, checks = null
    * counted, each member of a `parallel` group counted) → the number, or null when absent. It names an action
    * (a `do`) that is not the last step and not a member of a `parallel` group (without it the group would hold
    * one member, which the static checks refuse): minimize keeps it and runs the repro once without it.
-   * Required when minimize may drop a whole role (reductions: each role besides `system` and the final
-   * step's, unless dropping it leaves a placeholder of its `read` unsaved or a `parallel` group of one) and
-   * some action can be named: without the key step it may drop the one the claim is about.
+   * Required when a role besides `system` and the final step's acts (unless the rest could not stand without
+   * it: a placeholder of its `read`, or a `parallel` group of one) and some action can be named: whether that
+   * role matters to the claim is what the run without the key step answers.
    */
   const keyStep = (k, repro, at) => {
     const flat = repro.filter((s, i) => !(i === 0 && isObj(s) && Object.hasOwn(s, "context"))).flatMap((s) => (isObj(s) && Array.isArray(s.parallel) ? s.parallel.map((m) => ({ step: m, grouped: true })) : [{ step: s, grouped: false }]));
     if (k === undefined) {
       const roleOf = ({ step }) => (isObj(step) && typeof step.as === "string" ? step.as.split(".")[0] : "system");
       const last = flat.length ? roleOf(flat.at(-1)) : "system";
-      // ponytail: the static checks' two refusals of a role drop, not the whole parseRepro (no accounts here).
+      // ponytail: the static checks' two refusals of a repro without the role, not the whole parseRepro (no accounts here).
       const feeds = (r) => {
         const others = JSON.stringify(flat.filter((x) => roleOf(x) !== r).map((x) => x.step));
         return flat.some((x) => roleOf(x) === r && isObj(x.step) && typeof x.step.save === "string" && others.includes(`{{${x.step.save}}}`));
@@ -152,7 +152,7 @@ export function validateReturn(obj, { journey, accounts, outFiles, checks = null
       const grouped = (r) => repro.some((s) => isObj(s) && Array.isArray(s.parallel) && s.parallel.some((m) => roleOf({ step: m }) === r) && s.parallel.filter((m) => roleOf({ step: m }) !== r).length < 2);
       const droppable = [...new Set(flat.map(roleOf))].filter((r) => r !== "system" && r !== last && !feeds(r) && !grouped(r));
       const nameable = flat.slice(0, -1).some((x) => !x.grouped && roleOf(x) !== "system" && typeof x.step.do === "string");
-      if (droppable.length && nameable) err(`${at} is required: minimize may drop ${droppable.length > 1 ? "roles" : "role"} ${droppable.map((r) => (/^[a-z0-9_-]{1,40}$/.test(r) ? r : "that")).join(", ")} whole; name the step the claim is about`);
+      if (droppable.length && nameable) err(`${at} is required: more than the final's role acts (${droppable.length > 1 ? "roles" : "role"} ${droppable.map((r) => (/^[a-z0-9_-]{1,40}$/.test(r) ? r : "that")).join(", ")}); name the step the claim is about`);
       return null;
     }
     if (!Number.isInteger(k) || k < 1 || k >= flat.length) err(`${at} must be a step number from 1 to ${Math.max(flat.length - 1, 1)}, before the final step`);
@@ -454,10 +454,17 @@ export function submit(main, { runId, slot, rec }, json, { checks = null, check 
   return map ? `submitted: slot ${slot} generation ${rec.generation} map journeys ${value.journeys.length}` : `submitted: slot ${slot} generation ${rec.generation} status ${value.status}`;
 }
 
+/** `r` as JSON, a line per key and per item of a list. */
+const listing = (r) =>
+  `{\n${Object.entries(r)
+    .map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) && v.length ? `[\n  ${v.map((x) => JSON.stringify(x)).join(",\n  ")}\n]` : JSON.stringify(v)}`)
+    .join(",\n")}\n}`;
+
 /**
  * `argus-live.mjs intake <slot>` → the lines to print: per generation, in order, a summary from enums and
  * counts only (`slot <n> generation <g> journey <id> status <s> steps <k> candidates <k> coverage
- * <oracle>=<verdict>,…`), then the whole return pretty-printed in a fresh `<<<RETURN-<nonce>` fence (its
+ * <oracle>=<verdict>,…`), then the return in a fresh `<<<RETURN-<nonce>` fence, whole but for a walk's `path` (the replay's
+ * steps, which the commands read from the file), its length given unless a handoff's explorer needs it (its
  * marker shapes escaped, `secrets` masked); a map return's summary is `slot <n> generation <g> map journeys
  * <k> roots <k>`. No return → `refused: slot <n> has not submitted`.
  */
@@ -469,7 +476,7 @@ export function intake(main, slot, { secrets = {} } = {}) {
     const r = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
     if (isMap(r)) {
       lines.push(`slot ${slot} generation ${g} map journeys ${r.journeys.length} roots ${Array.isArray(r.roots) ? r.roots.length : 0}`);
-      lines.push(fence(JSON.stringify(r, null, 2), { label: "RETURN", cap: Infinity, secrets }).body);
+      lines.push(fence(listing(r), { label: "RETURN", cap: Infinity, secrets }).body);
       continue;
     }
     const journey = /^[a-z0-9-]{1,100}$/.test(r.journey) ? r.journey : "-";
@@ -479,7 +486,8 @@ export function intake(main, slot, { secrets = {} } = {}) {
       .map(([k, x]) => `${k}=${x}`)
       .join(",");
     lines.push(`slot ${slot} generation ${g} journey ${journey} status ${status} steps ${Array.isArray(r.steps) ? r.steps.length : 0} candidates ${Array.isArray(r.candidates) ? r.candidates.length : 0} coverage ${coverage}`);
-    lines.push(fence(JSON.stringify(r, null, 2), { label: "RETURN", cap: Infinity, secrets }).body);
+    const shown = status !== "handoff" && Array.isArray(r.path) ? { ...r, path: `${r.path.length} steps` } : r;
+    lines.push(fence(listing(shown), { label: "RETURN", cap: Infinity, secrets }).body);
   }
   return lines;
 }

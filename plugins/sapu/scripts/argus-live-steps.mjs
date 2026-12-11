@@ -3,7 +3,7 @@
 // normalizes it; substitute puts `{{marker}}` and the values a `read` saved in as literals; stepCode
 // builds the wrapper's own `run-code` template of one browser step — its payload only as `const P =
 // <JSON>;`, its target only through targetCode — whose every answer drains the session's hook;
-// reductions names the units minimize may drop. Path mode (spec §19.4) reads the smoke suite's paths:
+// idleExpects names the steps minimize drops. Path mode (spec §19.4) reads the smoke suite's paths:
 // no final, the selector order, seed triggers only; suiteAccounts and pathChecks serve it.
 import { ruleExpression as easeExpression } from "./argus-live-ease.mjs";
 import { fillArgv } from "./argus-live-hooks.mjs";
@@ -364,6 +364,9 @@ export function parseRepro(list, { accounts, live, path = false, max = path ? MA
   const steps = [];
   let n = 0;
   let groups = 0;
+  // Every step at fault is told at once: an explorer corrects them in one go.
+  const faults = [];
+  const told = () => new Error(`refused: repro: ${faults.slice(0, 5).map((f) => `step ${f.n}: ${f.reason}`).join("; ")}`);
   const one = (raw) => {
     n += 1;
     if (n > max) throw at(n, `at most ${max} steps`);
@@ -371,7 +374,8 @@ export function parseRepro(list, { accounts, live, path = false, max = path ? MA
       return stepOf(raw, n, { accounts, live, path });
     } catch (e) {
       if (!(e instanceof Refusal)) throw e;
-      throw at(n, e.message);
+      faults.push({ n, reason: e.message });
+      return { n };
     }
   };
   for (const item of items) {
@@ -385,10 +389,12 @@ export function parseRepro(list, { accounts, live, path = false, max = path ? MA
     for (const k of Object.keys(item)) if (k !== "parallel") throw at(first, `unknown key ${keyWord(k)}`);
     if (!Array.isArray(item.parallel)) throw bad();
     const members = item.parallel.map((raw) => ({ ...one(raw), group }));
+    if (faults.length) continue;
     const accountsIn = new Set(members.map((s) => s.as));
     if (members.length < 2 || members.length > 8 || accountsIn.size !== members.length || members.some((s) => !s.do || s.do === "trigger" || s.do === "login" || s.do === "step-up" || s.final !== undefined)) throw bad();
     steps.push(...members);
   }
+  if (faults.length) throw told();
   if (!steps.length) throw new Error("refused: repro: a repro holds at least one step");
   // A created account's step-up answers with the password its own login gave: that login comes first.
   for (const s of steps) if (s.do === "step-up" && accounts[s.as] === CREATED && !steps.some((x) => x.do === "login" && x.as === s.as && x.n < s.n)) throw at(s.n, `step-up: ${s.as} has no password yet (its login comes first)`);
@@ -425,8 +431,9 @@ export function parseRepro(list, { accounts, live, path = false, max = path ? MA
   if (finals.length === 1 && finals[0] !== steps.at(-1)) throw at(finals[0].n, "final must be the last step");
   for (const s of steps) {
     if (!ALWAYS_CHANGES.includes(s.do) || provingExpect(steps, s.n) !== null) continue;
-    throw at(s.n, s.do === "trigger" ? "trigger changes state: an expect must follow before the next state-changing step" : `${s.do} changes state: an expect as ${s.as} must follow before its next action`);
+    faults.push({ n: s.n, reason: s.do === "trigger" ? "trigger changes state: an expect must follow before the next state-changing step" : `${s.do} changes state: an expect as ${s.as} must follow before its next action` });
   }
+  if (faults.length) throw told();
   const final = steps.at(-1);
   if (path) {
     if (!final.expect) throw at(final.n, "a path ends with an expect proving the journey's goal");
@@ -691,32 +698,12 @@ export function stepCode(step, { settleMs, at = null, runOrigins, skip = [] }) {
 }
 
 /**
- * The removal units minimize tries, in order (decision 10): each role but `system` and the final step's
- * role (all its steps), in the order they first act; then, from the last step back, each step that is not
- * the final, a trigger, a parallel group's member or a proving expect — a state-changing step (always, or
- * a click-family step in `changed`, the reproducing run's record) together with its proving expect, and
- * never a role's only state-changing step → `[{kind: "role"|"step", label, drop: [n…]}]`.
+ * The expectations minimize drops, all at once (decision 10) → their step numbers: each `expect` that is not
+ * the final, a parallel group's member or a proving expect (`changed`: the click-family steps the reproducing
+ * run saw change state). An action is never dropped: the steps after it stand on the page it left.
  */
-export function reductions(steps, { changed = [] } = {}) {
+export function idleExpects(steps, { changed = [] } = {}) {
   const ch = new Set(changed);
-  const final = steps.at(-1);
-  const roleOf = (s) => s.as.split(".")[0];
-  const units = [];
-  for (const role of [...new Set(steps.map(roleOf))].filter((r) => r !== "system" && r !== roleOf(final))) {
-    units.push({ kind: "role", label: `role ${role}`, drop: steps.filter((s) => roleOf(s) === role).map((s) => s.n) });
-  }
-  const stateful = steps.filter((s) => changesState(s, ch));
-  const proves = new Map(stateful.map((s) => [s.n, provingExpect(steps, s.n, ch)]));
-  const proving = new Set([...proves.values()].filter((x) => x !== null));
-  for (const s of [...steps].reverse()) {
-    if (s === final || s.do === "trigger" || s.group || proving.has(s.n)) continue;
-    if (!changesState(s, ch)) {
-      units.push({ kind: "step", label: `step ${s.n}`, drop: [s.n] });
-      continue;
-    }
-    const p = proves.get(s.n);
-    if (p === null || p === final.n || stateful.filter((x) => x.do !== "trigger" && roleOf(x) === roleOf(s)).length < 2) continue;
-    units.push({ kind: "step", label: `steps ${s.n}+${p}`, drop: [s.n, p] });
-  }
-  return units;
+  const proving = new Set(steps.filter((s) => changesState(s, ch)).map((s) => provingExpect(steps, s.n, ch)));
+  return steps.slice(0, -1).filter((s) => s.expect && !s.group && !proving.has(s.n)).map((s) => s.n);
 }

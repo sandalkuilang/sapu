@@ -135,8 +135,33 @@ export function readCurator(main, runId, rows) {
 }
 
 /**
- * `taste curator <file>` → `{code, lines}`: the Curator's return (the JSON in `file`, which the orchestrator saved from
- * the agent's answer) checked whole by validateCurator, a verdict naming no title key of the run's judge.json dropped
+ * The Curator's object in `text`: JSON, or the agent's transcript (JSON lines), whose last answer that holds one counts:
+ * what the agent itself said, never what a tool showed it. Throws SyntaxError when there is none.
+ */
+function curatorObject(text) {
+  const parse = (s) => {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return null;
+    }
+  };
+  const whole = parse(text);
+  if (whole !== null && whole.message === undefined) return whole;
+  for (const l of text.split("\n").reverse()) {
+    const row = parse(l);
+    if (row?.type !== "assistant" || !Array.isArray(row.message?.content)) continue;
+    for (const x of [...row.message.content].reverse()) {
+      const said = x?.type === "text" ? x.text : x?.type === "tool_use" ? (x.input?.message ?? x.input) : null;
+      const got = typeof said === "string" ? parse(said.slice(said.indexOf("{"), said.lastIndexOf("}") + 1)) : said;
+      if (isObj(got) && Array.isArray(got.verdicts)) return got;
+    }
+  }
+  throw new SyntaxError("no return");
+}
+
+/**
+ * `taste curator <file>` → `{code, lines}`: the Curator's return (the JSON in `file`, or the agent's transcript: curatorObject) checked whole by validateCurator, a verdict naming no title key of the run's judge.json dropped
  * and counted, written to `<run>/taste/curator.json` (0600, beside, then renamed). The run is the lock's, else the newest. Refused, nothing
  * written: no run, no judge.json, a file that cannot be read or is not JSON, a return out of shape (its first faults,
  * never its text).
@@ -152,7 +177,7 @@ export function tasteCurator(main, file) {
   if (!judge) refuse(`run ${runId} has no taste/judge.json (run taste judge first)`);
   let raw;
   try {
-    raw = JSON.parse(fs.readFileSync(path.resolve(main, String(file)), "utf8"));
+    raw = curatorObject(fs.readFileSync(path.resolve(main, String(file)), "utf8"));
   } catch (e) {
     refuse(`the return ${e instanceof SyntaxError ? "is not valid JSON" : "cannot be read"}`);
   }

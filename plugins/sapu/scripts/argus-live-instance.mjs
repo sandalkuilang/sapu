@@ -7,7 +7,7 @@
 // import none, and any module may import them): argus-live-proc.mjs (processes) → -config.mjs (the
 // configuration) → -smokecfg.mjs (`.argus/smoke.json`) and -lock.mjs (lock, live log) → -timing.mjs (where the time goes), -endpoints.mjs (endpoint comparison) and -watch.mjs (the watcher's record) → -dockerproxy.mjs
 // (the run's Docker socket proxy) → -docker.mjs (Compose, the runtime gate), -egress.mjs (the egress check) and -cli.mjs (the browser CLI's calls and sessions) →
-// -run.mjs (run.json, teardown) → -browser.mjs, -proxy.mjs, -hooks.mjs, -start.mjs, -map.mjs, -drift.mjs,
+// -run.mjs (run.json, teardown) → -browser.mjs, -proxy.mjs, -hooks.mjs, -start.mjs, -map.mjs, -chain.mjs (a cycle's fixed sequences), -drift.mjs,
 // -seed.mjs (seeds from issues and docs) and -ledger.mjs (the secret ledger) → -slots.mjs (after -browser.mjs),
 // -perf.mjs (after -map.mjs) and -scrub.mjs (after -ledger.mjs) → -return.mjs → -logincode.mjs (the login's browser
 // code) → -login.mjs → -session.mjs →

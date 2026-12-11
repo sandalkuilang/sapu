@@ -79,6 +79,10 @@ printf 'module.exports = 1;\\n' > node_modules/playwright-core/lib/coreBundle.js
   return { ownerEnv, calls };
 };
 
+/** What pw says instead of running a command that loops, and of a submit with the wrong arguments. */
+const LOOP = "LOOP: not run, the same command on an unchanged page again: do something else (another control, reload, another page); submit status handoff only when nothing is left";
+const SUBMIT_ARGS = "refused: submit takes the JSON, --check and the JSON, or --checked alone (the last JSON --check found ok)";
+
 describe("argus-live browser — the pinned CLI", () => {
   it("the lockfile pins @playwright/cli 0.1.22 and an integrity for every package", () => {
     const pkg = JSON.parse(readFileSync(join(PW_DIR, "package.json"), "utf8"));
@@ -2184,7 +2188,7 @@ describe("argus-live pw — refusals and limits", () => {
       expect(r.code).toBe(0);
       expect(inside(r)).toEqual(["layout covered: unavailable (the page changed or has not loaded; ask again)"]);
       expect((await t.call("buyer.1", "layout", "covered")).code).toBe(0);
-      expect(await t.call("buyer.1", "layout", "covered")).toEqual({ code: 1, out: ["LOOP: submit status handoff", "calls 3/120"] });
+      expect(await t.call("buyer.1", "layout", "covered")).toEqual({ code: 1, out: [LOOP, "calls 3/120"] });
     }, 30_000);
   });
 
@@ -2239,6 +2243,13 @@ describe("argus-live pw — refusals and limits", () => {
         { as: "buyer.1", expect: "url", value: "/pay" },
         { as: "buyer.1", expect: "visible", target: { role: "button", name: "Confirm" }, final: "handoff" },
       ];
+      t.queue({ path: "/pay", counts: [1, 1] });
+      expect((await check(t, moved)).out.join()).not.toContain("with no expect before");
+      // A click its account follows with no expect may stop the repro unproved: said here, never refused.
+      t.queue({ path: "/pay", counts: [1] });
+      expect((await check(t, [...moved.slice(0, 2), { as: "buyer.1", do: "goto", path: "/pay" }, moved[3]])).out).toContain(
+        "note: a click or press its account follows with no expect before its next action; if it changes state the repro stops there, unproved: add the expect that shows what it did: candidates[0] step 2",
+      );
       t.queue({ path: "/pay", counts: [1, 2] });
       const r = await check(t, moved);
       expect(r.out[0]).toMatch(/candidates\[0\]\.repro step 4: its target matches 2 elements/);
@@ -2498,13 +2509,71 @@ describe("argus-live pw — refusals and limits", () => {
     expect((await t.call("buyer.1", "goto", "/")).code).toBe(0);
     expect(lines(await t.call("buyer.1", "click", "e5")).at(-1)).toBe("calls 2/120");
     expect(lines(await t.call("buyer.1", "click", "e5")).slice(-2)).toEqual(["calls 3/120", "loop 2/3"]);
-    expect(await t.call("buyer.1", "click", "e5")).toEqual({ code: 1, out: ["LOOP: submit status handoff", "calls 4/120"] });
+    expect(await t.call("buyer.1", "click", "e5")).toEqual({ code: 1, out: [LOOP, "calls 4/120"] });
     expect(t.commands().filter((c) => c[0] === "click")).toHaveLength(2);
     // Another command changes the page: the same click is new again.
     expect((await t.call("buyer.1", "goto", "/next")).code).toBe(0);
     expect((await t.call("buyer.1", "click", "e5")).code).toBe(0);
     expect(t.commands().filter((c) => c[0] === "click")).toHaveLength(3);
   }, 60_000);
+
+  it("LOOP: a click that changes the page each time (a menu that closes by itself) is no loop, up to eight of them", async () => {
+    const t = await pwRun();
+    const page = (aria: string) => ({ signals: [], loggedIn: true, url: `${BASE}/`, aria, tabs: 1 });
+    t.queue(page("closed"));
+    expect((await t.call("buyer.1", "goto", "/")).code).toBe(0);
+    for (let i = 0; i < 7; i++) {
+      t.queue(page("open"), page("closed"));
+      const r = await t.call("buyer.1", "click", "e5");
+      expect([r.code, r.out.some((l) => l.startsWith("loop "))]).toEqual([0, false]);
+      expect((await t.call("buyer.1", "press", "Escape")).code, `escape ${i}`).toBe(0);
+    }
+    expect((await t.call("buyer.1", "click", "e5")).out[0]).toBe(LOOP);
+  }, 120_000);
+
+  it("LOOP: a page that never settles is still told apart from another page", async () => {
+    const t = await pwRun();
+    const page = (aria: string) => ({ signals: [], loggedIn: true, url: `${BASE}/`, aria, tabs: 1, taste: { unsettled: true } });
+    for (const aria of ["a", "b", "c", "d"]) {
+      t.queue(page(aria));
+      expect((await t.call("buyer.1", "snapshot")).code, aria).toBe(0);
+    }
+  }, 60_000);
+
+  it("a snapshot prints its tree without empty wrappers, capped with a way to read less; the page's signals come first and whole", async () => {
+    const t = await pwRun();
+    const row = (i: number) => `  - generic [ref=e${i}]:\n    - button "Row ${i}" [ref=f1e${i}] [cursor=pointer]`;
+    t.answer("snapshot", `### Snapshot\n\`\`\`yaml\n- generic [active] [ref=e1]:\n${Array.from({ length: 200 }, (_, i) => row(i)).join("\n")}\n\`\`\``);
+    t.queue({ signals: [{ kind: "live", text: "Saved" }], loggedIn: true, url: `${BASE}/`, aria: "a", tabs: 1 });
+    const r = await t.call("buyer.1", "snapshot");
+    const all = lines(r);
+    expect(all.slice(1, 6)).toEqual(["signal live: Saved", "### Snapshot", "```yaml", "-", ' - button "Row 0" [ref=f1e0]']);
+    expect(all.at(-1)).toMatch(/^truncated \d+ characters: read less with find '<text>', snapshot '<ref>' or snapshot --depth=<n>$/);
+    expect(r.out[0].length).toBeLessThan(3_700);
+  }, 30_000);
+
+  it("a tree read to a depth keeps the containers it left unread; a page's long errors never lift the page cap; a download is told before the tree", async () => {
+    const t = await pwRun();
+    t.answer("snapshot", `### Snapshot\n- generic [active] [ref=e1]:\n  - navigation [ref=e2]\n  - generic [ref=e9]\n### Events\n- Downloaded file report.csv to "report.csv"`);
+    const r = lines(await t.call("buyer.1", "snapshot", "--depth=2"));
+    expect(r).toContain(" - generic [ref=e9]");
+    expect(r.findIndex((l) => l.includes("report.csv"))).toBeLessThan(r.indexOf("### Snapshot"));
+    t.answer("snapshot", `- text: ${"x".repeat(10_000)}`);
+    t.queue({ signals: Array.from({ length: 300 }, (_, i) => ({ kind: "live", text: `${i}${"y".repeat(190)}` })), loggedIn: true, url: `${BASE}/`, aria: "a", tabs: 1 });
+    expect((await t.call("buyer.1", "snapshot")).out[0].length).toBeLessThan(24_500);
+  }, 30_000);
+
+  it("an action's answer holds the code it ran only for a ref target: the locator the ref stands for", async () => {
+    const t = await pwRun();
+    const ran = "### Ran Playwright code\n```js\nawait page.getByRole('button', { name: 'Save' }).click();\n```\n### Page\n- Page URL: http://localhost/";
+    t.answer("click", ran);
+    expect(lines(await t.call("buyer.1", "click", "e5")).join("\n")).toContain("getByRole('button', { name: 'Save' })");
+    const named = lines(await t.call("buyer.1", "click", "getByRole('button', { name: 'Save' })")).join("\n");
+    expect(named).not.toContain("Ran Playwright code");
+    expect(named).toContain("- Page URL: http://localhost/");
+    t.answer("response-body", ran);
+    expect(lines(await t.call("buyer.1", "response-body", "1")).join("\n")).toContain("Ran Playwright code");
+  }, 30_000);
 
   it("pw is refused while the run is not live (an up --fresh under way, a down sealing it); submit is not, and nothing is counted", async () => {
     const t = await pwRun();
@@ -3160,17 +3229,17 @@ describe("argus-live submit and intake", () => {
     expect(saved.candidates[0].key_step).toBe(1);
   }, 30_000);
 
-  it("submit needs a key_step on a repro across roles: minimize drops a whole role, maybe the one the claim is about", async () => {
+  it("submit needs a key_step on a repro across roles: the run without it says whether the other role matters", async () => {
     const t = await submitRun();
     const step = (as: string, n: number) => ({ as, do: "click", target: { text: `b${n}` } });
     const final = { as: "buyer", expect: "hidden", target: { text: "y" }, final: "status-coherence" };
     const withRepro = (repro: unknown[], key?: number) => JSON.stringify(good({ candidates: [{ ...good().candidates[0], repro, ...(key === undefined ? {} : { key_step: key }) }] }));
     const r = await t.send(t.token, withRepro([step("seller.1", 1), { parallel: [step("buyer.1", 2), step("buyer.2", 3)] }, final]));
     expect(r.code).toBe(1);
-    expect(r.out[0]).toBe("refused: return: candidates[0].key_step is required: minimize may drop role seller whole; name the step the claim is about");
+    expect(r.out[0]).toBe("refused: return: candidates[0].key_step is required: more than the final's role acts (role seller); name the step the claim is about");
     // A system final: the only role besides it is droppable too.
     const fact = { as: "system", expect: "fact-equals", marker: "m", field: "status", value: "open", final: "stale-view" };
-    expect((await t.send(t.token, withRepro([step("buyer", 1), fact]))).out[0]).toMatch(/^refused: return: candidates\[0\]\.key_step is required: minimize may drop role buyer whole/);
+    expect((await t.send(t.token, withRepro([step("buyer", 1), fact]))).out[0]).toMatch(/^refused: return: candidates\[0\]\.key_step is required: more than the final's role acts \(role buyer\)/);
     expect(returnsOf(t)).toEqual([]);
     // Nothing droppable (accounts of the final's role, system), or no action outside a parallel group to name: optional.
     for (const repro of [
@@ -3227,12 +3296,26 @@ describe("argus-live submit and intake", () => {
     expect((await check(good())).out).toEqual(["refused: retired token"]);
   }, 30_000);
 
+  it("submit --checked sends the JSON the last ok --check saw, validated again; a refused check leaves none", async () => {
+    const t = await submitRun();
+    const send = (...args: string[]) => pw(t.main, [t.token, "submit", ...args]);
+    expect((await send("--checked")).out).toEqual(["refused: submit --checked: no JSON was checked yet (submit --check '<json>' first)"]);
+    expect((await send("--check", JSON.stringify(good({ notes: "kept" })))).out).toEqual(["check: ok"]);
+    expect((await send("--check", JSON.stringify(good({ status: "finished" })))).code).toBe(1);
+    expect((await send("--checked")).out[0]).toMatch(/^refused: submit --checked: no JSON was checked yet/);
+    expect(returnsOf(t)).toEqual([]);
+    expect((await send("--check", JSON.stringify(good({ notes: "kept" })))).code).toBe(0);
+    expect((await send("--checked")).out).toEqual(["submitted: slot 1 generation 1 status done"]);
+    expect(JSON.parse(readFileSync(join(t.main, ".argus/live", t.runId, "returns", returnsOf(t)[0]), "utf8")).notes).toBe("kept");
+  }, 30_000);
+
   it("submit --check is allowed past the budget and takes the JSON as its one argument", async () => {
     const t = await submitRun((c) => (c.limits.explorer_pw_calls = 1));
     await pw(t.main, [t.token, "code", "files"]);
     expect((await pw(t.main, [t.token, "code", "files"])).out).toEqual(["BUDGET: submit status handoff"]);
     expect((await pw(t.main, [t.token, "submit", "--check", JSON.stringify(good())])).out).toEqual(["check: ok"]);
-    expect((await pw(t.main, [t.token, "submit", "--check"])).out).toEqual(["refused: submit takes text"]);
+    expect((await pw(t.main, [t.token, "submit", "--check"])).out).toEqual([SUBMIT_ARGS]);
+    expect((await pw(t.main, [t.token, "submit", "--checked", "{}"])).out).toEqual([SUBMIT_ARGS]);
     expect((await pw(t.main, [t.token, "submit", "--check=1", "{}"])).out).toEqual(["refused: --check takes no value"]);
     expect((await pw(t.main, [t.token, "submit", "--force", "{}"])).out).toEqual(["refused: --force is not a flag of submit"]);
     expect(returnsOf(t)).toEqual([]);
@@ -3259,6 +3342,8 @@ describe("argus-live submit and intake", () => {
     expect(returnsOf(t).sort()).toEqual(["1.1.json", "1.2.json"]);
     const lines = intake(t.main, 1);
     const summaries = lines.filter((l: string) => !l.startsWith("<<<"));
+    // Each return whole, as JSON.
+    for (const l of lines.filter((l: string) => l.startsWith("<<<"))) expect(JSON.parse(l.split("\n").slice(1, -1).join("\n"))).toMatchObject({ journey: "order-to-cash", candidates: [expect.any(Object)] });
     expect(summaries).toEqual([
       "slot 1 generation 1 journey order-to-cash status handoff steps 1 candidates 1 coverage status-coherence=failed,handoff=held",
       "slot 1 generation 2 journey order-to-cash status done steps 1 candidates 1 coverage status-coherence=failed,handoff=held",
