@@ -45,7 +45,7 @@ const CANCEL: Obj[] = [
 ];
 export const WELCOME = { as: "buyer.1", expect: "visible", target: { role: "heading", name: "Welcome" }, final: "discoverability" };
 
-/** Each oracle's repro, written from §10's templates, the defect that breaks it, and its key step where minimize could drop a role. */
+/** Each oracle's repro, written from §10's templates, the defect that breaks it, and its key step where a role besides the final's acts. */
 export const ORACLE_REPROS: [string, Obj[], number?][] = [
   ["missing-handoff", [...PLACE(), { as: "clerk.1", do: "goto", path: "/inbox" }, { as: "clerk.1", expect: "visible", target: { text: "{{order}}" }, final: "handoff" }]],
   ["dead-end", [...PLACE(), { as: "clerk.1", do: "goto", path: "/orders/{{order}}" }, { as: "clerk.1", do: "click", target: { role: "button", name: "Approve" } }, { as: "clerk.1", expect: "visible", target: { role: "button", name: "Ship" } }, { as: "clerk.1", expect: "enabled", target: { role: "button", name: "Ship" }, final: "dead-end" }]],

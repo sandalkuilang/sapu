@@ -690,6 +690,13 @@ claude plugin list --json
 
 Take the `installPath` of the `sapu@sapu` entry, then compare that folder with `plugins/sapu` in the clone using `diff -rq`.
 
+#### Upgrading from a version before 2.36.12
+
+No contract key changes: start a new session, or run `/reload-plugins` in a running one. What behaves differently:
+- **`repro --minimize` takes two replays, four at most.** It dropped one role or step at a time, a whole restart each, up to `limits.minimize_runs`. Dropping an expectation nothing else stands on nearly always held; dropping an action usually broke the path. It now drops those expectations together and confirms the shorter repro in one replay, then runs the negative control in another; a control that breaks at a step standing on the dropped one runs again without it, twice at most, when its verdict decides filing. A `minimize_runs` above 4 changes nothing; 1 leaves only the control.
+- **What decides filing is unchanged:** two of two on a fresh instance, the negative control (`not discriminating` is never filed) and scrub. A shorter repro that does not fail the same way is discarded, and the whole list is filed.
+- **The missing `key_step` refusal reads differently** (`more than the final's role acts (role <role>)`); it refuses the same candidates.
+
 #### Upgrading from a version before 2.36.11
 
 No contract key changes: start a new session, or run `/reload-plugins` in a running one. What is new in the journey lane:

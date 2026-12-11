@@ -71,10 +71,10 @@
 //                                then NOT REPRODUCED (exit 0), REPRODUCED step=… (exit 3) or HARNESS: … (exit 2); or, with less time
 //                                left than one run needs, `deadline: …` (exit 4), nothing run
 //   argus-live.mjs repro <slot>.<generation>.<k> --minimize
-//                                drop one role or step at a time from a reproduced repro, each try a run on a
-//                                fresh instance (spec §10 "Minimize"): a line per try (its label and exit), the
-//                                confirm run's exit, then minimized <ref>: steps <a> → <b>, runs <k>/<max>,
-//                                stopped fixpoint|budget|down|deadline, confirmed yes|no; min.json when
+//                                drop the expects nothing stands on from a reproduced repro, confirmed by one run
+//                                on a fresh instance, then one without the key step, if any (spec §10 "Minimize"):
+//                                each run's exit, then minimized <ref>: steps <a> → <b>, runs <k>/<max>,
+//                                stopped no|budget|down|deadline, confirmed yes|no; min.json when
 //                                confirmed; exit 2 when the cycle went down or its deadline came too near
 //                                (repro, --once and --minimize each begin with `up --fresh`: they are refused, exit 1, nothing run,
 //                                while another slot's explorer is walking: a live token and a state written within 5 minutes)

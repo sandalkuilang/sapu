@@ -3160,17 +3160,17 @@ describe("argus-live submit and intake", () => {
     expect(saved.candidates[0].key_step).toBe(1);
   }, 30_000);
 
-  it("submit needs a key_step on a repro across roles: minimize drops a whole role, maybe the one the claim is about", async () => {
+  it("submit needs a key_step on a repro across roles: the run without it says whether the other role matters", async () => {
     const t = await submitRun();
     const step = (as: string, n: number) => ({ as, do: "click", target: { text: `b${n}` } });
     const final = { as: "buyer", expect: "hidden", target: { text: "y" }, final: "status-coherence" };
     const withRepro = (repro: unknown[], key?: number) => JSON.stringify(good({ candidates: [{ ...good().candidates[0], repro, ...(key === undefined ? {} : { key_step: key }) }] }));
     const r = await t.send(t.token, withRepro([step("seller.1", 1), { parallel: [step("buyer.1", 2), step("buyer.2", 3)] }, final]));
     expect(r.code).toBe(1);
-    expect(r.out[0]).toBe("refused: return: candidates[0].key_step is required: minimize may drop role seller whole; name the step the claim is about");
+    expect(r.out[0]).toBe("refused: return: candidates[0].key_step is required: more than the final's role acts (role seller); name the step the claim is about");
     // A system final: the only role besides it is droppable too.
     const fact = { as: "system", expect: "fact-equals", marker: "m", field: "status", value: "open", final: "stale-view" };
-    expect((await t.send(t.token, withRepro([step("buyer", 1), fact]))).out[0]).toMatch(/^refused: return: candidates\[0\]\.key_step is required: minimize may drop role buyer whole/);
+    expect((await t.send(t.token, withRepro([step("buyer", 1), fact]))).out[0]).toMatch(/^refused: return: candidates\[0\]\.key_step is required: more than the final's role acts \(role buyer\)/);
     expect(returnsOf(t)).toEqual([]);
     // Nothing droppable (accounts of the final's role, system), or no action outside a parallel group to name: optional.
     for (const repro of [

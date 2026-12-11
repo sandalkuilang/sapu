@@ -3,7 +3,7 @@
 // normalizes it; substitute puts `{{marker}}` and the values a `read` saved in as literals; stepCode
 // builds the wrapper's own `run-code` template of one browser step — its payload only as `const P =
 // <JSON>;`, its target only through targetCode — whose every answer drains the session's hook;
-// reductions names the units minimize may drop. Path mode (spec §19.4) reads the smoke suite's paths:
+// idleExpects names the steps minimize drops. Path mode (spec §19.4) reads the smoke suite's paths:
 // no final, the selector order, seed triggers only; suiteAccounts and pathChecks serve it.
 import { ruleExpression as easeExpression } from "./argus-live-ease.mjs";
 import { fillArgv } from "./argus-live-hooks.mjs";
@@ -691,32 +691,12 @@ export function stepCode(step, { settleMs, at = null, runOrigins, skip = [] }) {
 }
 
 /**
- * The removal units minimize tries, in order (decision 10): each role but `system` and the final step's
- * role (all its steps), in the order they first act; then, from the last step back, each step that is not
- * the final, a trigger, a parallel group's member or a proving expect — a state-changing step (always, or
- * a click-family step in `changed`, the reproducing run's record) together with its proving expect, and
- * never a role's only state-changing step → `[{kind: "role"|"step", label, drop: [n…]}]`.
+ * The expectations minimize drops, all at once (decision 10) → their step numbers: each `expect` that is not
+ * the final, a parallel group's member or a proving expect (`changed`: the click-family steps the reproducing
+ * run saw change state). An action is never dropped: the steps after it stand on the page it left.
  */
-export function reductions(steps, { changed = [] } = {}) {
+export function idleExpects(steps, { changed = [] } = {}) {
   const ch = new Set(changed);
-  const final = steps.at(-1);
-  const roleOf = (s) => s.as.split(".")[0];
-  const units = [];
-  for (const role of [...new Set(steps.map(roleOf))].filter((r) => r !== "system" && r !== roleOf(final))) {
-    units.push({ kind: "role", label: `role ${role}`, drop: steps.filter((s) => roleOf(s) === role).map((s) => s.n) });
-  }
-  const stateful = steps.filter((s) => changesState(s, ch));
-  const proves = new Map(stateful.map((s) => [s.n, provingExpect(steps, s.n, ch)]));
-  const proving = new Set([...proves.values()].filter((x) => x !== null));
-  for (const s of [...steps].reverse()) {
-    if (s === final || s.do === "trigger" || s.group || proving.has(s.n)) continue;
-    if (!changesState(s, ch)) {
-      units.push({ kind: "step", label: `step ${s.n}`, drop: [s.n] });
-      continue;
-    }
-    const p = proves.get(s.n);
-    if (p === null || p === final.n || stateful.filter((x) => x.do !== "trigger" && roleOf(x) === roleOf(s)).length < 2) continue;
-    units.push({ kind: "step", label: `steps ${s.n}+${p}`, drop: [s.n, p] });
-  }
-  return units;
+  const proving = new Set(steps.filter((s) => changesState(s, ch)).map((s) => provingExpect(steps, s.n, ch)));
+  return steps.slice(0, -1).filter((s) => s.expect && !s.group && !proving.has(s.n)).map((s) => s.n);
 }
